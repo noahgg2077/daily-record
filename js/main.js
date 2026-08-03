@@ -1,15 +1,62 @@
-import { nowHHMM, todayISO } from "./clock.js";
+import { nowHHMM, shiftISO, todayISO } from "./clock.js";
 import { blankEntry, findRunning, normalizeDay } from "./model.js";
 import { createStore } from "./store.js";
 import { renderEntryCard } from "./ui/entry-card.js";
+import { renderBanner, renderDayHeader } from "./ui/day-header.js";
 import { openMenu } from "./ui/menu.js";
 
 const store = createStore();
 const listEl = document.getElementById("list");
 const btnEl = document.getElementById("mainbtn");
+const headerEl = document.getElementById("header");
+const bannerEl = document.getElementById("banner");
 
 let date = todayISO();
 let day = normalizeDay(null);
+let saveError = null;   // 寫入失敗時常駐，成功寫入才清除
+
+const header = renderDayHeader({
+  onPrev: () => load(shiftISO(date, -1)),
+  onNext: () => load(shiftISO(date, 1)),
+  onToday: () => load(todayISO()),
+  onPick: iso => load(iso),
+  onMenu: () => openMainMenu()      // Task 9 實作，此時先留空函式
+});
+headerEl.append(header.el);
+
+store.on("saving", () => header.setStatus("儲存中…"));
+store.on("saved", () => {
+  header.setStatus("已儲存");
+  // 只有在所有 key 都寫成功時才收掉紅色警示。某一天寫失敗、另一天寫成功，
+  // 失敗那天的資料還是丟了，不能因為這次成功就假裝沒事。
+  if (store.failures().length === 0) saveError = null;
+  updateBanner();
+});
+store.on("error", () => {
+  saveError = "儲存失敗，資料可能沒有存進去。請立刻用「⋯」→「匯出備份」保住現有紀錄。";
+  header.setStatus("");
+  updateBanner();
+});
+
+/** 依優先級挑出唯一要顯示的橫幅。 */
+function updateBanner() {
+  if (saveError) {
+    renderBanner(bannerEl, { kind: "error", text: saveError });
+    return;
+  }
+  const ref = runningRef();
+  if (ref && ref.date !== date) {
+    renderBanner(bannerEl, {
+      kind: "info",
+      text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
+      onClick: () => load(ref.date)
+    });
+    return;
+  }
+  renderBanner(bannerEl, null);
+}
+
+function openMainMenu() { openMenu({ items: [] }); }
 
 function save() { store.saveDay(date, day); }
 
@@ -137,8 +184,10 @@ function load(nextDate) {
   store.flush();
   date = nextDate;
   day = store.loadDay(date);
+  header.setDate(date);
   renderList();
   renderMainButton();
+  updateBanner();
 }
 
 // 離開頁面前把待寫入的資料落地，避免防抖期間關掉 App 就掉最後一筆。

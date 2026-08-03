@@ -56,3 +56,7 @@ Task 9: complete (commits ec74cf1..3be0a05, review clean after 1 fix round)
     改為回報 shared / downloaded / cancelled 三種結果，訊息不誇大
   - 修正：還原狀態改為區分全成功／部分失敗（列出日期）／全失敗，全失敗不再說「還原完成」
   - 修正：copyPrevDay 換掉 entries 後沒有調解 meta:running
+Task 10: complete (commits 88a00a5..6447a73, review clean, no fix round)
+  - 測試數 74 → 80
+  - Minor 留給最終審查：lastExport 若在未來（時鐘被調慢）會永遠不提醒；
+    14 天邊界值與未來時間戳沒有測試涵蓋

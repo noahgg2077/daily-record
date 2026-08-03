@@ -62,3 +62,9 @@ Task 10: complete (commits 88a00a5..6447a73, review clean, no fix round)
     14 天邊界值與未來時間戳沒有測試涵蓋
 Task 11: complete (commits 24ff72d..f3333ee, review clean, no fix round)
   - 控制端目視確認 icon-512.png：深色底、白色「記」置中、無裁切
+Task 12: complete (commits cf280b1..59bf2a9, review clean after 1 fix round)
+  - 實作者發現計畫的預快取數量寫錯（15 → 實際 16），保留正確的 16 筆
+  - 修正：activate 會刪掉同一 origin 上所有快取（GitHub Pages 的 username.github.io
+    底下多個專案共用 origin，會互相清掉對方）。改為只刪 daily-record- 前綴且非當前版本
+  - 修正：index.html 回退沒有限定導覽請求，缺漏的 JS 模組會被回傳 HTML 造成 MIME 錯誤
+  - 已實測離線：停掉伺服器後重新載入仍可開啟，離線前建立的資料還在

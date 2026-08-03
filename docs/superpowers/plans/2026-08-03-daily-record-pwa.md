@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 不使用任何 npm 套件、不使用打包工具。`package.json` 只為了宣告 `"type": "module"` 而存在，不得出現 `dependencies` 或 `devDependencies`。
-- 測試一律用 `node --test`（Node 24 內建）。執行指令固定為 `node --test test/`。
+- 測試一律用 `node --test`（Node 24 內建）。執行指令固定為 `node --test "test/**/*.test.js"`。注意：`node --test test/` 這種目錄形式在 Node 24.16 的 Windows 上會把目錄當模組解析而失敗，不要用。
 - 所有 `.js` 使用 ES module 語法（`import` / `export`），瀏覽器以 `<script type="module">` 載入。
 - **所有輸入框字級必須 ≥ 16px**，避免 iOS 聚焦時自動放大畫面。
 - **`score: 0` 與 `score: null` 必須嚴格區分**：0 是「不好不壞」，null 是「尚未評分」。任何轉換、序列化、顯示都不得把兩者混為一談。
@@ -60,7 +60,7 @@
 
 **Interfaces:**
 - Consumes: 無
-- Produces: 可執行的 `node --test test/`；可用的本機預覽伺服器 `daily`
+- Produces: 可執行的 `node --test "test/**/*.test.js"`；可用的本機預覽伺服器 `daily`
 
 - [ ] **Step 1: 建立 `package.json`**
 
@@ -98,7 +98,7 @@ test("測試環境可執行 ES modules", () => {
 - [ ] **Step 4: 執行測試確認環境正常**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# pass 1`、`# fail 0`
@@ -1161,7 +1161,7 @@ Expected: `# pass 16`、`# fail 0`
 - [ ] **Step 5: 執行全部測試，確認沒有互相影響**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# fail 0`
@@ -2459,7 +2459,7 @@ function deleteToday() {
 - [ ] **Step 7: 執行全部測試確認純函式層沒被改壞**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# fail 0`
@@ -2624,7 +2624,7 @@ Step 5 中傳給 `renderBanner` 的提醒橫幅補上這個欄位，完整寫法
 - [ ] **Step 8: 執行全部測試**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# fail 0`
@@ -2898,7 +2898,7 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
 - [ ] **Step 1: 執行全部測試**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# fail 0`。記下總通過數填進 README。
@@ -2945,7 +2945,7 @@ Expected: `[]`（空陣列）。有任何數字就要回頭改 CSS。
 沒有任何相依套件，不需要 `npm install`。
 
 ```bash
-node --test test/            # 執行測試
+node --test "test/**/*.test.js"   # 執行測試
 python -m http.server 8080   # 本機預覽 http://localhost:8080/
 ```
 

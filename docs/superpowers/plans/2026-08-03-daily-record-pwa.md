@@ -626,6 +626,7 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
   - `store.getMeta(name) → any | null`
   - `store.setMeta(name, value) → { ok: boolean, error?: Error }`
   - `store.clearMeta(name) → void`
+  - `store.failures() → string[]`（尚未寫入成功的 key，已排序）
 
 - [ ] **Step 1: 建立 localStorage 測試替身**
 
@@ -825,19 +826,23 @@ export function createStore({
   const listeners = { saving: [], saved: [], error: [] };
   let timer = null;
   let pending = null;
-  let lastError = null;
+  // key（例如 "day:2026-08-03"、"meta:running"、"corrupt:day:2026-08-03"）
+  // → 該 key 最近一次寫入失敗的 Error。只有對「同一個 key」的成功寫入
+  // 才能清掉它自己的紀錄；任何其他 key 的成功都不能把它洗掉。
+  const failedKeys = new Map();
 
   const emit = (evt, payload) => { for (const fn of listeners[evt]) fn(payload); };
 
   function writeNow(date, day) {
     day.updatedAt = now();
+    const key = DAY_PREFIX + date;
     try {
-      storage.setItem(DAY_PREFIX + date, JSON.stringify(day));
-      lastError = null;
+      storage.setItem(key, JSON.stringify(day));
+      failedKeys.delete(key);
       emit("saved", date);
       return { ok: true };
     } catch (error) {
-      lastError = error;
+      failedKeys.set(key, error);
       emit("error", error);
       return { ok: false, error };
     }
@@ -860,11 +865,12 @@ export function createStore({
       } catch {
         // 壞掉的資料另存一份，不覆寫原始 key，至少留下救回來的可能。
         // 這份備份寫入失敗一樣要通報，不能靜默吞掉——它是唯一保留壞資料的機會。
+        const corruptKey = CORRUPT_PREFIX + key;
         try {
-          storage.setItem(CORRUPT_PREFIX + key, raw);
-          lastError = null;
+          storage.setItem(corruptKey, raw);
+          failedKeys.delete(corruptKey);
         } catch (error) {
-          lastError = error;
+          failedKeys.set(corruptKey, error);
           emit("error", error);
         }
         return normalizeDay(null);
@@ -897,9 +903,8 @@ export function createStore({
 
     flush() {
       if (!timer) {
-        // 沒有待寫入資料時，回報的是「模組目前的健康狀態」：
-        // 若上一次自動寫入失敗過，不能謊報成功。
-        return lastError ? { ok: false, error: lastError } : { ok: true };
+        if (failedKeys.size === 0) return { ok: true };
+        return { ok: false, error: failedKeys.values().next().value };
       }
       clearTimeout(timer);
       timer = null;
@@ -923,7 +928,11 @@ export function createStore({
       return out;
     },
 
-    deleteDay(date) { storage.removeItem(DAY_PREFIX + date); },
+    deleteDay(date) {
+      storage.removeItem(DAY_PREFIX + date);
+      // 這天不再需要寫入了，之前的失敗紀錄（如果有）就此解除。
+      failedKeys.delete(DAY_PREFIX + date);
+    },
 
     getMeta(name) {
       const raw = storage.getItem(META_PREFIX + name);
@@ -932,18 +941,23 @@ export function createStore({
     },
 
     setMeta(name, value) {
+      const key = META_PREFIX + name;
       try {
-        storage.setItem(META_PREFIX + name, JSON.stringify(value));
-        lastError = null;
+        storage.setItem(key, JSON.stringify(value));
+        failedKeys.delete(key);
         return { ok: true };
       } catch (error) {
-        lastError = error;
+        failedKeys.set(key, error);
         emit("error", error);
         return { ok: false, error };
       }
     },
 
-    clearMeta(name) { storage.removeItem(META_PREFIX + name); }
+    clearMeta(name) { storage.removeItem(META_PREFIX + name); },
+
+    failures() {
+      return [...failedKeys.keys()].sort();
+    }
   };
 }
 ```
@@ -954,7 +968,7 @@ export function createStore({
 node --test test/store.test.js
 ```
 
-Expected: `# pass 19`、`# fail 0`
+Expected: `# pass 25`、`# fail 0`
 
 - [ ] **Step 6: Commit**
 
@@ -2142,7 +2156,13 @@ const header = renderDayHeader({
 headerEl.append(header.el);
 
 store.on("saving", () => header.setStatus("儲存中…"));
-store.on("saved", () => { saveError = null; header.setStatus("已儲存"); updateBanner(); });
+store.on("saved", () => {
+  header.setStatus("已儲存");
+  // 只有在所有 key 都寫成功時才收掉紅色警示。某一天寫失敗、另一天寫成功，
+  // 失敗那天的資料還是丟了，不能因為這次成功就假裝沒事。
+  if (store.failures().length === 0) saveError = null;
+  updateBanner();
+});
 store.on("error", () => {
   saveError = "儲存失敗，資料可能沒有存進去。請立刻用「⋯」→「匯出備份」保住現有紀錄。";
   header.setStatus("");

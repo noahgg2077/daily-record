@@ -95,7 +95,11 @@ export function renderBanner(container, banner) {
     x.className = "banner-close";
     x.textContent = "×";
     x.setAttribute("aria-label", "關閉");
-    x.addEventListener("click", e => { e.stopPropagation(); container.replaceChildren(); });
+    x.addEventListener("click", e => {
+      e.stopPropagation();
+      container.replaceChildren();
+      if (banner.onDismiss) banner.onDismiss();
+    });
     el.append(x);
   }
 

@@ -1,5 +1,5 @@
 import { nowHHMM, shiftISO, todayISO } from "./clock.js";
-import { blankEntry, findRunning, isDayEmpty, normalizeDay } from "./model.js";
+import { blankEntry, findRunning, isDayEmpty, normalizeDay, shouldNudgeBackup } from "./model.js";
 import { createStore } from "./store.js";
 import { renderEntryCard } from "./ui/entry-card.js";
 import { renderBanner, renderDayHeader } from "./ui/day-header.js";
@@ -17,6 +17,10 @@ const painsEl = document.getElementById("pains");
 let date = todayISO();
 let day = normalizeDay(null);
 let saveError = null;   // 寫入失敗時常駐，成功寫入才清除
+
+// 這次開啟期間是否已被關掉。刻意不寫進 localStorage：
+// 關掉只代表「現在不想理」，下次開啟仍應提醒。
+let nudgeDismissed = false;
 
 const header = renderDayHeader({
   onPrev: () => load(shiftISO(date, -1)),
@@ -71,6 +75,16 @@ function updateBanner() {
         kind: "info",
         text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
         onClick: () => load(ref.date)
+      });
+      return;
+    }
+    if (!nudgeDismissed && shouldNudgeBackup(store.getMeta("lastExport"), Date.now(), store.listDays().length > 0)) {
+      renderBanner(bannerEl, {
+        kind: "nudge",
+        text: "超過 14 天沒有匯出備份了。資料只存在這支手機上，點這裡匯出一份。",
+        onClick: exportBackup,
+        onDismiss: () => { nudgeDismissed = true; },
+        dismissible: true
       });
       return;
     }

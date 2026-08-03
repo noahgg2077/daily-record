@@ -73,3 +73,15 @@ export function isEntryEmpty(entry) {
 export function isDayEmpty(day) {
   return day.entries.every(isEntryEmpty) && day.pains.every(p => !p.trim());
 }
+
+export const NUDGE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * 是否該提醒使用者備份。
+ * 沒有任何資料就不吵；從沒匯出過、或距上次匯出超過 14 天才提醒。
+ */
+export function shouldNudgeBackup(lastExport, now, hasData) {
+  if (!hasData) return false;
+  if (!Number.isFinite(lastExport)) return true;
+  return now - lastExport > NUDGE_AFTER_MS;
+}

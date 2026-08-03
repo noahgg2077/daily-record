@@ -174,6 +174,7 @@ import {
 test("parseTimeInput 接受四位數字", () => {
   assert.equal(parseTimeInput("0912"), "09:12");
   assert.equal(parseTimeInput("1045"), "10:45");
+  assert.equal(parseTimeInput("  0912  "), "09:12", "前後空白會被去掉");
 });
 
 test("parseTimeInput 接受三位數字，第一位當小時", () => {
@@ -183,6 +184,7 @@ test("parseTimeInput 接受三位數字，第一位當小時", () => {
 test("parseTimeInput 接受已經有冒號的格式", () => {
   assert.equal(parseTimeInput("9:12"), "09:12");
   assert.equal(parseTimeInput("09:12"), "09:12");
+  assert.equal(parseTimeInput("0:00"), "00:00", "午夜");
 });
 
 test("parseTimeInput 拒絕不合法的時間", () => {
@@ -191,6 +193,10 @@ test("parseTimeInput 拒絕不合法的時間", () => {
   assert.equal(parseTimeInput("0999"), null, "99 分不存在");
   assert.equal(parseTimeInput("12"), null, "位數不足");
   assert.equal(parseTimeInput("123456"), null, "位數過多");
+  assert.equal(parseTimeInput("09-12"), null, "夾雜分隔符不接受");
+  assert.equal(parseTimeInput("09.12"), null, "夾雜分隔符不接受");
+  assert.equal(parseTimeInput("a9!b1@2#"), null, "夾雜雜訊不接受");
+  assert.equal(parseTimeInput("-100"), null, "負號不接受");
   assert.equal(parseTimeInput(""), null);
   assert.equal(parseTimeInput(null), null);
   assert.equal(parseTimeInput(undefined), null);
@@ -267,13 +273,14 @@ export function parseTimeInput(raw) {
     h = Number(colon[1]);
     m = Number(colon[2]);
   } else {
-    const digits = s.replace(/\D/g, "");
-    if (digits.length === 3) {
-      h = Number(digits.slice(0, 1));
-      m = Number(digits.slice(1));
-    } else if (digits.length === 4) {
-      h = Number(digits.slice(0, 2));
-      m = Number(digits.slice(2));
+    // 必須整串都是數字。不剝除雜訊字元 —— 那會把 "-100" 讀成 01:00，
+    // 而規格要求無法解析的輸入必須被拒絕、讓欄位標紅。
+    if (s.match(/^\d{3}$/)) {
+      h = Number(s.slice(0, 1));
+      m = Number(s.slice(1));
+    } else if (s.match(/^\d{4}$/)) {
+      h = Number(s.slice(0, 2));
+      m = Number(s.slice(2));
     } else {
       return null;
     }

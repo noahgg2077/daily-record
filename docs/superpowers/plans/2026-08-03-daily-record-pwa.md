@@ -929,6 +929,15 @@ export function createStore({
     },
 
     deleteDay(date) {
+      // 同一天若還有防抖佇列裡待寫入的資料，必須先丟掉，否則後面某次
+      // flush()（例如呼叫端接著 load() 觸發的那次）會把這個已刪除的
+      // 日期重新寫回 storage——使用者看到「已刪除」，資料卻又復活。
+      // 別的日期的待寫入資料不受影響，照原本的排程繼續寫。
+      if (pending && pending.date === date) {
+        pending = null;
+        clearTimeout(timer);
+        timer = null;
+      }
       storage.removeItem(DAY_PREFIX + date);
       // 這天不再需要寫入了，之前的失敗紀錄（如果有）就此解除。
       failedKeys.delete(DAY_PREFIX + date);
@@ -968,7 +977,7 @@ export function createStore({
 node --test test/store.test.js
 ```
 
-Expected: `# pass 25`、`# fail 0`
+Expected: `# pass 27`、`# fail 0`
 
 - [ ] **Step 6: Commit**
 
@@ -1897,20 +1906,95 @@ export function openMenu({ title = "", items }) {
 重點分工：**底部按鈕只看當天的資料**（`findRunning(day)`），不看索引；索引 `meta:running` 只服務 Task 8 的跨日提醒橫幅，且在它仍有效地指向別天未結束的段落時，當天的編輯動作不得覆蓋它。
 
 ```js
-import { nowHHMM, todayISO } from "./clock.js";
-import { blankEntry, findRunning, normalizeDay } from "./model.js";
+import { nowHHMM, shiftISO, todayISO } from "./clock.js";
+import { blankEntry, findRunning, isDayEmpty, normalizeDay } from "./model.js";
 import { createStore } from "./store.js";
 import { renderEntryCard } from "./ui/entry-card.js";
+import { renderBanner, renderDayHeader } from "./ui/day-header.js";
 import { openMenu } from "./ui/menu.js";
+import { renderPains } from "./ui/pains.js";
+import { backupFilename, csvFilename, parseBackupJSON, toBackupJSON, toCSV } from "./export.js";
 
 const store = createStore();
 const listEl = document.getElementById("list");
 const btnEl = document.getElementById("mainbtn");
+const headerEl = document.getElementById("header");
+const bannerEl = document.getElementById("banner");
+const painsEl = document.getElementById("pains");
 
 let date = todayISO();
 let day = normalizeDay(null);
+let saveError = null;   // 寫入失敗時常駐，成功寫入才清除
+
+const header = renderDayHeader({
+  onPrev: () => load(shiftISO(date, -1)),
+  onNext: () => load(shiftISO(date, 1)),
+  onToday: () => load(todayISO()),
+  onPick: iso => load(iso),
+  onMenu: () => openMainMenu()
+});
+headerEl.append(header.el);
+
+store.on("saving", () => header.setStatus("儲存中…"));
+store.on("saved", () => {
+  header.setStatus("已儲存");
+  // 只有在所有 key 都寫成功時才收掉紅色警示。某一天寫失敗、另一天寫成功，
+  // 失敗那天的資料還是丟了，不能因為這次成功就假裝沒事。
+  if (store.failures().length === 0) saveError = null;
+  updateBanner();
+});
+store.on("error", () => {
+  saveError = "儲存失敗，資料可能沒有存進去。請立刻用「⋯」→「匯出備份」保住現有紀錄。";
+  header.setStatus("");
+  updateBanner();
+});
+
+// updateBanner() 的重入鎖。runningRef() 可能同步呼叫 store.setMeta/clearMeta
+// 去修補過期的 meta:running 索引；那些呼叫若寫入失敗，會同步 emit "error"，
+// 而 "error" 監聽器會設定 saveError 並「重入」呼叫 updateBanner()。
+// 見下方 updateBanner() 內的完整說明。
+let updatingBanner = false;
+
+/** 依優先級挑出唯一要顯示的橫幅。 */
+function updateBanner() {
+  // 這個鎖只讓最外層呼叫負責畫橫幅：runningRef() 內部觸發的 "error" 事件
+  // 會重入呼叫這個函式，若沒有鎖擋住，內層呼叫會再次呼叫 runningRef()，
+  // 一旦又寫入失敗就會無窮遞迴。有鎖之後，內層呼叫直接跳過、什麼都不畫，
+  // 由外層呼叫在 runningRef() 執行完之後接手。
+  if (updatingBanner) return;
+  updatingBanner = true;
+  try {
+    // 一定要先呼叫 runningRef()，之後才讀 saveError：runningRef() 可能
+    // 同步觸發 meta 寫入失敗，把 saveError 設成非 null。如果反過來先讀
+    // saveError 再呼叫 runningRef()，讀到的會是寫入失敗「之前」的舊值——
+    // 紅色警示會被內層的重入呼叫正確畫出來，但外層呼叫接著又用資訊橫幅
+    // 或空白把它蓋掉。不要把這兩行的順序換回去。
+    const ref = runningRef();
+    if (saveError) {
+      renderBanner(bannerEl, { kind: "error", text: saveError });
+      return;
+    }
+    if (ref && ref.date !== date) {
+      renderBanner(bannerEl, {
+        kind: "info",
+        text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
+        onClick: () => load(ref.date)
+      });
+      return;
+    }
+    renderBanner(bannerEl, null);
+  } finally {
+    updatingBanner = false;
+  }
+}
 
 function save() { store.saveDay(date, day); }
+
+function renderPainSection() {
+  painsEl.replaceChildren(renderPains(day.pains, {
+    onChange: next => { day.pains = next; save(); }
+  }));
+}
 
 function renderList() {
   listEl.replaceChildren();
@@ -2036,8 +2120,201 @@ function load(nextDate) {
   store.flush();
   date = nextDate;
   day = store.loadDay(date);
+  header.setDate(date);
   renderList();
+  renderPainSection();
   renderMainButton();
+  updateBanner();
+}
+
+function openMainMenu() {
+  openMenu({
+    items: [
+      { label: "沿用上一天的任務", onSelect: copyPrevDay },
+      { label: "匯出備份（JSON）", onSelect: exportBackup },
+      { label: "匯出表格（CSV）", onSelect: exportCsv },
+      { label: "從備份還原", onSelect: importBackup },
+      { label: "刪除這天", danger: true, onSelect: deleteToday }
+    ]
+  });
+}
+
+/** 往前找 14 天內最近一筆有紀錄的日期，只複製任務名稱。 */
+function copyPrevDay() {
+  const apply = () => {
+    let cursor = date;
+    for (let i = 0; i < 14; i++) {
+      cursor = shiftISO(cursor, -1);
+      const src = store.loadDay(cursor);
+      const tasks = src.entries.map(e => e.task).filter(t => t.trim());
+      if (tasks.length) {
+        day.entries = tasks.map(task => blankEntry({ task }));
+        // 新的 entries 都是全新的 id：如果今天原本有一段在跑，meta:running
+        // 指的 id 現在已經不存在於 day.entries 裡了。晚一點會自我修復
+        // （runningRef() 找不到就清掉），但其他每個會改動 entries 的地方
+        // 都是當下就重建索引，這裡沒理由不一樣。
+        syncRunningMeta();
+        save();
+        renderList();
+        renderMainButton();
+        header.setStatus(`已沿用 ${cursor}`);
+        return;
+      }
+    }
+    header.setStatus("前 14 天沒有可沿用的紀錄");
+  };
+
+  if (isDayEmpty(day)) { apply(); return; }
+  openMenu({
+    title: "這一天已經有內容，沿用上一天會覆蓋掉現在的任務清單。",
+    items: [{ label: "確定覆蓋", danger: true, onSelect: apply }]
+  });
+}
+
+/**
+ * 交出檔案。優先用 iOS 的分享面板（可存進「檔案」App 或 iCloud 雲碟），
+ * 不支援或分享失敗時退回一般下載。
+ *
+ * 回傳值刻意區分「怎麼交出去的」而不是單純的成功/失敗布林值：呼叫端
+ * （exportBackup）需要知道究竟是透過分享面板送出、還是退回瀏覽器下載，
+ * 才能決定該講哪一句話——分享成功才能講「已匯出」；退回下載時，blob URL
+ * 的錨點下載在 iOS 上不保證真的被使用者接住，講同一句話等於謊報備份成功。
+ *
+ *   { outcome: "shared" }     使用者透過分享面板送出，可信度最高
+ *   { outcome: "downloaded", shareFailed } 退回瀏覽器下載；shareFailed 為 true
+ *                             代表分享面板「嘗試過但失敗」（非使用者取消），
+ *                             呼叫端可藉此告知使用者分享沒有成功、只能用下載。
+ *   { outcome: "cancelled" }  使用者在分享面板自己按取消，什麼都沒發生
+ */
+async function deliverFile(filename, text, mime) {
+  const file = new File([text], filename, { type: mime });
+  let shareFailed = false;
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return { outcome: "shared" };
+    } catch (err) {
+      if (err && err.name === "AbortError") return { outcome: "cancelled" };   // 使用者自己取消
+      shareFailed = true;   // 分享面板本身出錯（非取消），退回下載但要如實告知
+    }
+  }
+  const url = URL.createObjectURL(new Blob([text], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { outcome: "downloaded", shareFailed };
+}
+
+function pickTextFile() {
+  return new Promise(resolve => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "application/json,.json";
+    input.addEventListener("change", async () => {
+      const f = input.files && input.files[0];
+      resolve(f ? await f.text() : null);
+    });
+    input.click();
+  });
+}
+
+async function exportBackup() {
+  store.flush();
+  const text = toBackupJSON(store.loadAllDays());
+  const result = await deliverFile(backupFilename(todayISO()), text, "application/json");
+  if (result.outcome === "cancelled") return;   // 使用者自己取消，不能宣稱已備份
+
+  // 不論是分享成功還是退回下載，檔案至少已經交出去過一次，
+  // 「距離上次匯出多久」這個提醒指標就該更新——否則桌面版（下載是
+  // 常態路徑）的使用者會被反覆催促匯出，儘管他其實一直都有在做。
+  store.setMeta("lastExport", Date.now());
+  if (result.outcome === "shared") {
+    header.setStatus("已匯出，建議存到 iCloud 雲碟");
+  } else if (result.shareFailed) {
+    // 分享面板「嘗試過但失敗」，不是使用者取消：如實告知分享沒有成功，
+    // 只退回了下載，而下載在 iOS 上不保證真的被存下來。
+    header.setStatus("分享失敗，已改用下載，請確認它真的存好了");
+  } else {
+    header.setStatus("已下載備份檔，請確認它真的存好了");
+  }
+  updateBanner();
+}
+
+async function exportCsv() {
+  store.flush();
+  const text = toCSV(store.loadAllDays());
+  await deliverFile(csvFilename(todayISO()), text, "text/csv");
+}
+
+/**
+ * 把還原結果（總天數、失敗的日期清單）轉成誠實的狀態文字：
+ * 全部成功、部分失敗（列出哪幾天）、全部失敗（絕不能說「還原完成」）。
+ * 失敗清單超過 5 天就只列前 5 天，後面用「等 N 天」收尾，避免狀態列被撐爆。
+ */
+function describeRestoreResult(count, failedDates) {
+  if (failedDates.length === 0) return `已還原 ${count} 天`;
+  if (failedDates.length === count) return "還原失敗，一天都沒寫進去";
+
+  const ok = count - failedDates.length;
+  const shown = failedDates.slice(0, 5);
+  const rest = failedDates.length - shown.length;
+  const list = rest > 0 ? `${shown.join("、")} 等 ${rest} 天` : shown.join("、");
+  return `已還原 ${ok} 天，但這幾天寫入失敗：${list}`;
+}
+
+async function importBackup() {
+  const text = await pickTextFile();
+  if (text === null) return;
+
+  const parsed = parseBackupJSON(text);
+  if (!parsed.ok) {
+    openMenu({ title: `匯入失敗：${parsed.error}`, items: [] });
+    return;
+  }
+
+  const count = Object.keys(parsed.days).length;
+  openMenu({
+    title: `這份備份有 ${count} 天的紀錄。還原會覆蓋掉現在裝置上同一天的資料，無法復原。`,
+    items: [{
+      label: "確定還原",
+      danger: true,
+      onSelect: () => {
+        // 逐天寫入、逐天 flush：任一天寫入失敗（例如儲存空間爆掉）不會中止
+        // 迴圈——後面幾天照樣嘗試——但也不能因此謊報「全部還原成功」，
+        // 所以記下哪些日期失敗，在最終狀態文字裡誠實反映結果、並讓使用者
+        // 知道具體是哪幾天沒救回來。真正的錯誤細節則交給既有的
+        // store "error" → saveError → 紅色橫幅那條路徑。
+        const failedDates = [];
+        for (const [d, dayData] of Object.entries(parsed.days)) {
+          store.saveDay(d, dayData);
+          const result = store.flush();
+          if (!result.ok) failedDates.push(d);
+        }
+        store.clearMeta("running");
+        load(date);
+        header.setStatus(describeRestoreResult(count, failedDates));
+      }
+    }]
+  });
+}
+
+function deleteToday() {
+  openMenu({
+    title: `刪除 ${date} 的全部紀錄，無法復原。`,
+    items: [{
+      label: "確定刪除",
+      danger: true,
+      onSelect: () => {
+        store.deleteDay(date);
+        const meta = store.getMeta("running");
+        if (meta && meta.date === date) store.clearMeta("running");
+        load(date);
+        header.setStatus("已刪除");
+      }
+    }]
+  });
 }
 
 // 離開頁面前把待寫入的資料落地，避免防抖期間關掉 App 就掉最後一筆。
@@ -2507,6 +2784,8 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
 ---
 
 ### Task 9: 痛點區與「⋯」選單
+
+> **實作後註記：** 本 Task 的 `js/main.js` 片段已被 Task 8 步驟 3 的完整檔案列表取代——那份列表是實際出貨的版本，包含本 Task 的選單、匯出匯入與刪除邏輯，以及審查後的修正（刪除當天時丟棄同日待寫入資料、匯出狀態不誇大、還原逐日回報）。以下片段保留作為設計意圖的說明。
 
 **Files:**
 - Create: `js/ui/pains.js`

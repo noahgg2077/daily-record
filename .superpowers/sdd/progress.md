@@ -47,3 +47,12 @@ Task 8: complete (commits 6cb03ca..70f0d51, review clean after 1 fix round)
   - Minor 留給最終審查：renderBanner 的 dataset.priority 是死碼；橫幅優先級只靠 updateBanner
     裡兩個 if/return 的順序保證，沒有結構性防護（Task 10 加第三種橫幅時要注意）；
     saveError 已設定時仍會呼叫 runningRef()，多一次 localStorage 往返
+Task 9: complete (commits ec74cf1..3be0a05, review clean after 1 fix round)
+  - 實作者自行發現並修正：importBackup 部分寫入失敗仍宣稱「已還原 N 天」
+  - Critical 修正：確認「刪除這天，無法復原」後，若刪除前 300ms 內編輯過，
+    防抖佇列那筆會在 load() 的 flush 被寫回去，資料復活。修在 store.deleteDay，
+    並補兩個自動化測試（測試數 72 → 74）
+  - 修正：deliverFile 只把 AbortError 當使用者取消，其他 share 失敗會靜默退回下載並宣稱成功；
+    改為回報 shared / downloaded / cancelled 三種結果，訊息不誇大
+  - 修正：還原狀態改為區分全成功／部分失敗（列出日期）／全失敗，全失敗不再說「還原完成」
+  - 修正：copyPrevDay 換掉 entries 後沒有調解 meta:running

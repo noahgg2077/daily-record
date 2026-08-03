@@ -114,6 +114,31 @@ test("deleteDay 移除該日資料", () => {
   assert.deepEqual(store.listDays(), []);
 });
 
+test("deleteDay 會丟掉同一天還在防抖佇列裡的寫入", async () => {
+  const storage = new MemoryStorage();
+  const store = createStore({ storage, delay: 20 });
+
+  store.saveDay("2026-08-03", dayWith("即將被刪除"));
+  store.deleteDay("2026-08-03");
+  store.flush();
+  await wait(40);
+
+  assert.equal(storage.getItem("day:2026-08-03"), null, "刪除後不該有殘留的防抖寫入把資料寫回來");
+  assert.deepEqual(store.listDays(), [], "listDays 也不該看到這天");
+});
+
+test("deleteDay 不會影響其他日期待寫入的資料", () => {
+  const storage = new MemoryStorage();
+  const store = createStore({ storage, delay: 20 });
+
+  store.saveDay("2026-08-03", dayWith("A"));
+  store.deleteDay("2026-08-02");
+  const result = store.flush();
+
+  assert.equal(result.ok, true);
+  assert.equal(store.loadDay("2026-08-03").entries[0].task, "A", "刪別的日期不該波及這天待寫入的資料");
+});
+
 test("meta 的存取與清除", () => {
   const store = createStore({ storage: new MemoryStorage() });
   assert.equal(store.getMeta("running"), null);

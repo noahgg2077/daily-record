@@ -241,6 +241,11 @@ function copyPrevDay() {
       const tasks = src.entries.map(e => e.task).filter(t => t.trim());
       if (tasks.length) {
         day.entries = tasks.map(task => blankEntry({ task }));
+        // 新的 entries 都是全新的 id：如果今天原本有一段在跑，meta:running
+        // 指的 id 現在已經不存在於 day.entries 裡了。晚一點會自我修復
+        // （runningRef() 找不到就清掉），但其他每個會改動 entries 的地方
+        // 都是當下就重建索引，這裡沒理由不一樣。
+        syncRunningMeta();
         save();
         renderList();
         renderMainButton();
@@ -260,16 +265,29 @@ function copyPrevDay() {
 
 /**
  * 交出檔案。優先用 iOS 的分享面板（可存進「檔案」App 或 iCloud 雲碟），
- * 不支援時退回一般下載。
+ * 不支援或分享失敗時退回一般下載。
+ *
+ * 回傳值刻意區分「怎麼交出去的」而不是單純的成功/失敗布林值：呼叫端
+ * （exportBackup）需要知道究竟是透過分享面板送出、還是退回瀏覽器下載，
+ * 才能決定該講哪一句話——分享成功才能講「已匯出」；退回下載時，blob URL
+ * 的錨點下載在 iOS 上不保證真的被使用者接住，講同一句話等於謊報備份成功。
+ *
+ *   { outcome: "shared" }     使用者透過分享面板送出，可信度最高
+ *   { outcome: "downloaded", shareFailed } 退回瀏覽器下載；shareFailed 為 true
+ *                             代表分享面板「嘗試過但失敗」（非使用者取消），
+ *                             呼叫端可藉此告知使用者分享沒有成功、只能用下載。
+ *   { outcome: "cancelled" }  使用者在分享面板自己按取消，什麼都沒發生
  */
 async function deliverFile(filename, text, mime) {
   const file = new File([text], filename, { type: mime });
+  let shareFailed = false;
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: filename });
-      return true;
+      return { outcome: "shared" };
     } catch (err) {
-      if (err && err.name === "AbortError") return false;   // 使用者自己取消
+      if (err && err.name === "AbortError") return { outcome: "cancelled" };   // 使用者自己取消
+      shareFailed = true;   // 分享面板本身出錯（非取消），退回下載但要如實告知
     }
   }
   const url = URL.createObjectURL(new Blob([text], { type: mime }));
@@ -278,7 +296,7 @@ async function deliverFile(filename, text, mime) {
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return true;
+  return { outcome: "downloaded", shareFailed };
 }
 
 function pickTextFile() {
@@ -297,18 +315,45 @@ function pickTextFile() {
 async function exportBackup() {
   store.flush();
   const text = toBackupJSON(store.loadAllDays());
-  const ok = await deliverFile(backupFilename(todayISO()), text, "application/json");
-  if (ok) {
-    store.setMeta("lastExport", Date.now());
+  const result = await deliverFile(backupFilename(todayISO()), text, "application/json");
+  if (result.outcome === "cancelled") return;   // 使用者自己取消，不能宣稱已備份
+
+  // 不論是分享成功還是退回下載，檔案至少已經交出去過一次，
+  // 「距離上次匯出多久」這個提醒指標就該更新——否則桌面版（下載是
+  // 常態路徑）的使用者會被反覆催促匯出，儘管他其實一直都有在做。
+  store.setMeta("lastExport", Date.now());
+  if (result.outcome === "shared") {
     header.setStatus("已匯出，建議存到 iCloud 雲碟");
-    updateBanner();
+  } else if (result.shareFailed) {
+    // 分享面板「嘗試過但失敗」，不是使用者取消：如實告知分享沒有成功，
+    // 只退回了下載，而下載在 iOS 上不保證真的被存下來。
+    header.setStatus("分享失敗，已改用下載，請確認它真的存好了");
+  } else {
+    header.setStatus("已下載備份檔，請確認它真的存好了");
   }
+  updateBanner();
 }
 
 async function exportCsv() {
   store.flush();
   const text = toCSV(store.loadAllDays());
   await deliverFile(csvFilename(todayISO()), text, "text/csv");
+}
+
+/**
+ * 把還原結果（總天數、失敗的日期清單）轉成誠實的狀態文字：
+ * 全部成功、部分失敗（列出哪幾天）、全部失敗（絕不能說「還原完成」）。
+ * 失敗清單超過 5 天就只列前 5 天，後面用「等 N 天」收尾，避免狀態列被撐爆。
+ */
+function describeRestoreResult(count, failedDates) {
+  if (failedDates.length === 0) return `已還原 ${count} 天`;
+  if (failedDates.length === count) return "還原失敗，一天都沒寫進去";
+
+  const ok = count - failedDates.length;
+  const shown = failedDates.slice(0, 5);
+  const rest = failedDates.length - shown.length;
+  const list = rest > 0 ? `${shown.join("、")} 等 ${rest} 天` : shown.join("、");
+  return `已還原 ${ok} 天，但這幾天寫入失敗：${list}`;
 }
 
 async function importBackup() {
@@ -330,19 +375,18 @@ async function importBackup() {
       onSelect: () => {
         // 逐天寫入、逐天 flush：任一天寫入失敗（例如儲存空間爆掉）不會中止
         // 迴圈——後面幾天照樣嘗試——但也不能因此謊報「全部還原成功」，
-        // 所以另外計數失敗天數，在最終狀態文字裡誠實反映結果。真正的錯誤
-        // 細節則交給既有的 store "error" → saveError → 紅色橫幅那條路徑。
-        let failed = 0;
+        // 所以記下哪些日期失敗，在最終狀態文字裡誠實反映結果、並讓使用者
+        // 知道具體是哪幾天沒救回來。真正的錯誤細節則交給既有的
+        // store "error" → saveError → 紅色橫幅那條路徑。
+        const failedDates = [];
         for (const [d, dayData] of Object.entries(parsed.days)) {
           store.saveDay(d, dayData);
           const result = store.flush();
-          if (!result.ok) failed++;
+          if (!result.ok) failedDates.push(d);
         }
         store.clearMeta("running");
         load(date);
-        header.setStatus(failed === 0
-          ? `已還原 ${count} 天`
-          : `還原完成，但有 ${failed} 天寫入失敗，請看上方警示`);
+        header.setStatus(describeRestoreResult(count, failedDates));
       }
     }]
   });

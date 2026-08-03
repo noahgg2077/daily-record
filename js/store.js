@@ -119,6 +119,15 @@ export function createStore({
     },
 
     deleteDay(date) {
+      // 同一天若還有防抖佇列裡待寫入的資料，必須先丟掉，否則後面某次
+      // flush()（例如呼叫端接著 load() 觸發的那次）會把這個已刪除的
+      // 日期重新寫回 storage——使用者看到「已刪除」，資料卻又復活。
+      // 別的日期的待寫入資料不受影響，照原本的排程繼續寫。
+      if (pending && pending.date === date) {
+        pending = null;
+        clearTimeout(timer);
+        timer = null;
+      }
       storage.removeItem(DAY_PREFIX + date);
       // 這天不再需要寫入了，之前的失敗紀錄（如果有）就此解除。
       failedKeys.delete(DAY_PREFIX + date);

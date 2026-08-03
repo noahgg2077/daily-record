@@ -17,3 +17,9 @@ Task 4: complete (commits 366e9ea..987b52e, review clean after 2 fix rounds)
     導致真正丟失的那天被掩蓋）。新增 store.failures()
   - Minor 留給最終審查：flush() 在有待寫入計時器時只回報該次寫入結果，不看 failedKeys
     （failures() 是正確的查詢管道，Task 8 的紅色橫幅已改用它）
+Task 5: complete (commits 8f2a967..8f214ae + BOM literal cleanup, review clean after 1 fix round)
+  - 修正：CSV 未防公式注入（說明欄以 - 或 + 開頭在 Excel 會變 #NAME?）；days 是陣列時被當成合法備份
+  - 控制端直接修：export.js 的 BOM 從隱形字元改回 "\uFEFF" 轉義
+  - Minor 留給最終審查：toBackupJSON 不做 normalizeDay 而 toCSV 有（兩條匯出路徑對同一輸入行為不一致）；
+    日期 key 只驗格式不驗日曆有效性（"2026-13-45" 會通過）；版本缺漏時錯誤訊息顯示 undefined
+純函式層完成：clock / model / store / export，72 個測試全過

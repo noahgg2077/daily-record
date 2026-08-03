@@ -61,7 +61,7 @@ export function toCSV(days) {
       if (p.trim()) lines.push([date, "", "", "", "【痛點與需求】", "", escapeFormula(p)].map(q).join(","));
     }
   }
-  return "﻿" + lines.join("\r\n");
+  return "\uFEFF" + lines.join("\r\n");
 }
 
 export const backupFilename = todayIso => `每日紀錄備份_${todayIso}.json`;

@@ -58,7 +58,6 @@ input, button, textarea, select { font: inherit; font-size: 16px; }
   cursor: pointer;
 }
 .time-btn.empty { color: var(--muted); }
-.time-btn.rejected { color: var(--danger); }
 .time-input {
   width: 5.5em;
   border: 0;
@@ -101,7 +100,14 @@ input, button, textarea, select { font: inherit; font-size: 16px; }
 .score-value.unset { color: var(--muted); }
 .score-value.pos { color: #1c6b2f; }
 .score-value.neg { color: var(--danger); }
-.score-value.rejected { color: var(--danger); }
+
+/* 拒絕閃示：不能只靠文字顏色，負分數本身就是紅字，會蓋掉這個訊號。
+   改用背景色 + 外框光暈，不論控制項原本是什麼顏色都看得出來。 */
+.rejected {
+  background: #fdecea;
+  box-shadow: 0 0 0 2px var(--danger);
+  border-radius: 8px;
+}
 .score-input {
   font-size: 40px; font-weight: 700; width: 3em; text-align: center;
   border: 0; border-bottom: 2px solid var(--accent); background: transparent;

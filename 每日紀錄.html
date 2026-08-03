@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>每日紀錄</title>
+<style>
+  @page { size: A4 landscape; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Microsoft JhengHei", "PingFang TC", sans-serif;
+    margin: 0;
+    padding: 20px;
+    color: #111;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    color-adjust: exact;
+  }
+  .date-line {
+    font-size: 18px;
+    font-weight: bold;
+    margin-bottom: 10px;
+  }
+  .date-line input {
+    border: none;
+    border-bottom: 1px solid #999;
+    font-size: 18px;
+    font-weight: bold;
+    font-family: inherit;
+    width: 160px;
+  }
+  table {
+    border-collapse: collapse;
+    width: 996px;
+    margin: 0 auto;
+    table-layout: fixed;
+  }
+  th, td {
+    border: 1px solid #333;
+    text-align: center;
+    height: 34px;
+    padding: 2px;
+    font-size: 12px;
+  }
+  th { background: #f0f0f0; }
+  col.time { width: 80px; }
+  col.task { width: 150px; }
+  col.score { width: 26px; }
+  col.note { width: 220px; }
+  .task-cell, .time-cell {
+    text-align: left;
+    padding-left: 6px;
+    font-size: 13px;
+  }
+  .time-cell input, .task-cell input {
+    border: none;
+    width: 100%;
+    font-family: inherit;
+    font-size: 13px;
+    background: transparent;
+  }
+  .note-cell input {
+    border: none;
+    width: 100%;
+    font-family: inherit;
+    font-size: 12px;
+    background: transparent;
+    text-align: left;
+  }
+  .time-cell input.invalid {
+    color: red;
+    border-bottom: 1px solid red;
+  }
+  .score-cell { cursor: pointer; }
+  .score-cell.filled {
+    background: #333;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .section-title {
+    text-align: center;
+    font-weight: bold;
+    background: #f0f0f0;
+    padding: 6px;
+    border: 1px solid #333;
+    border-top: none;
+    font-size: 13px;
+  }
+  .notes-box {
+    border: 1px solid #333;
+    border-top: none;
+    padding: 8px 10px;
+  }
+  .notes-box .line {
+    display: flex;
+    align-items: baseline;
+    margin: 6px 0;
+    font-size: 13px;
+  }
+  .notes-box .line span { margin-right: 4px; }
+  .notes-box .line input {
+    flex: 1;
+    border: none;
+    border-bottom: 1px dotted #999;
+    font-family: inherit;
+    font-size: 13px;
+    background: transparent;
+  }
+  #captureArea {
+    width: 996px;
+    margin: 0 auto;
+  }
+  .toolbar {
+    margin-top: 14px;
+    font-size: 12px;
+    color: #666;
+  }
+  .toolbar button {
+    font-family: inherit;
+    font-size: 12px;
+    padding: 4px 10px;
+    margin-right: 6px;
+    cursor: pointer;
+  }
+  @media print {
+    .toolbar { display: none; }
+    body {
+      padding: 0;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    * {
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<div id="captureArea">
+<div class="date-line">
+  <input type="text" id="dateInput" placeholder="YYYY-MM-DD">
+</div>
+
+<table id="mainTable">
+  <colgroup>
+    <col class="time">
+    <col class="task">
+    <col class="score" span="21">
+    <col class="note">
+  </colgroup>
+  <thead>
+    <tr>
+      <th rowspan="2">時間</th>
+      <th rowspan="2">任務</th>
+      <th colspan="21">評分（-10 ~ 0 ~ 10）</th>
+      <th rowspan="2">說明</th>
+    </tr>
+    <tr id="scoreHeaderRow"></tr>
+  </thead>
+  <tbody id="tableBody"></tbody>
+</table>
+
+<div class="section-title">痛點與需求</div>
+<div class="notes-box" id="notesBox">
+  <div class="line"><span>1.</span><input type="text"></div>
+  <div class="line"><span>2.</span><input type="text"></div>
+  <div class="line"><span>3.</span><input type="text"></div>
+</div>
+</div>
+
+<div class="toolbar">
+  <button onclick="addRow()">+ 新增一列</button>
+  <button onclick="addNote()">+ 新增一條痛點</button>
+  <button onclick="clearAll()">清空重來</button>
+  <button onclick="window.print()">列印 / 存成 PDF</button>
+  <button onclick="exportPNG()">輸出 PNG</button>
+  ・ 點格子塗黑評分，再點一次取消
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+<script>
+const scores = [];
+for (let i = -10; i <= 10; i++) scores.push(i);
+
+const headerRow = document.getElementById('scoreHeaderRow');
+scores.forEach(s => {
+  const th = document.createElement('th');
+  th.textContent = s;
+  headerRow.appendChild(th);
+});
+
+function formatTimeInput(e) {
+  const input = e.target;
+  const raw = input.value.replace(/[^0-9]/g, '');
+
+  if (raw.length < 8) {
+    input.classList.remove('invalid');
+    return;
+  }
+
+  const digits = raw.slice(0, 8);
+  const h1 = digits.slice(0, 2);
+  const m1 = digits.slice(2, 4);
+  const h2 = digits.slice(4, 6);
+  const m2 = digits.slice(6, 8);
+  const h1n = parseInt(h1, 10);
+  const m1n = parseInt(m1, 10);
+  const h2n = parseInt(h2, 10);
+  const m2n = parseInt(m2, 10);
+
+  const valid =
+    h1n >= 1 && h1n <= 24 &&
+    h2n >= 1 && h2n <= 24 &&
+    m1n >= 0 && m1n <= 60 &&
+    m2n >= 0 && m2n <= 60;
+
+  if (valid) {
+    input.value = `${h1}:${m1}-${h2}:${m2}`;
+    input.classList.remove('invalid');
+  } else {
+    input.classList.add('invalid');
+  }
+}
+
+function buildRow() {
+  const tr = document.createElement('tr');
+
+  const timeTd = document.createElement('td');
+  timeTd.className = 'time-cell';
+  timeTd.innerHTML = '<input type="text" placeholder="0930-1045">';
+  timeTd.querySelector('input').addEventListener('input', formatTimeInput);
+  tr.appendChild(timeTd);
+
+  const taskTd = document.createElement('td');
+  taskTd.className = 'task-cell';
+  taskTd.innerHTML = '<input type="text" placeholder="任務">';
+  tr.appendChild(taskTd);
+
+  const rowScoreCells = [];
+  scores.forEach(() => {
+    const td = document.createElement('td');
+    td.className = 'score-cell';
+    td.onclick = () => {
+      const wasFilled = td.classList.contains('filled');
+      rowScoreCells.forEach(cell => cell.classList.remove('filled'));
+      if (!wasFilled) td.classList.add('filled');
+    };
+    rowScoreCells.push(td);
+    tr.appendChild(td);
+  });
+
+  const noteTd = document.createElement('td');
+  noteTd.className = 'note-cell';
+  noteTd.innerHTML = '<input type="text" placeholder="說明">';
+  tr.appendChild(noteTd);
+
+  return tr;
+}
+
+function addRow() {
+  document.getElementById('tableBody').appendChild(buildRow());
+}
+
+function addNote() {
+  const box = document.getElementById('notesBox');
+  const n = box.children.length + 1;
+  const div = document.createElement('div');
+  div.className = 'line';
+  div.innerHTML = `<span>${n}.</span><input type="text">`;
+  box.appendChild(div);
+}
+
+function exportPNG() {
+  const target = document.getElementById('captureArea');
+  html2canvas(target, { scale: 2, backgroundColor: '#ffffff' }).then(canvas => {
+    const link = document.createElement('a');
+    const dateVal = document.getElementById('dateInput').value || 'record';
+    link.download = `每日紀錄_${dateVal}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  }).catch(err => {
+    alert('輸出PNG失敗，請確認網路連線正常（需要載入 html2canvas 套件）: ' + err);
+  });
+}
+
+function clearAll() {
+  if (!confirm('確定清空所有內容？')) return;
+  document.querySelectorAll('input').forEach(i => i.value = '');
+  document.querySelectorAll('.score-cell').forEach(c => c.classList.remove('filled'));
+}
+
+// 預設 8 列空白
+for (let i = 0; i < 8; i++) addRow();
+
+// 預設今天日期
+document.getElementById('dateInput').value = new Date().toISOString().slice(0,10);
+</script>
+
+</body>
+</html>

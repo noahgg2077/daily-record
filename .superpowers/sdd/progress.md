@@ -39,3 +39,11 @@ Task 7: complete (commits 6f478f2..4f4d4f2, review clean after 1 fix round)
     spec 與 plan 都已同步
   - Minor 留給最終審查：syncRunningMeta 與 runningRef 會重複寫入同一個 meta 值；
     findRunning 只回傳第一筆，使用者手動編輯時間仍可在同一天造出兩段「進行中」
+Task 8: complete (commits 6cb03ca..70f0d51, review clean after 1 fix round)
+  - 修正：updateBanner 先讀 saveError 再呼叫會寫入 localStorage 的 runningRef()，
+    寫入失敗時巢狀重畫的紅色橫幅會被外層用過期判斷蓋掉 → 真的寫失敗卻沒有任何警示。
+    改為先呼叫 runningRef() 再讀 saveError，並加重入旗標避免無限遞迴
+  - 實作者用 git stash 還原修正前的碼實際重現了缺陷，工作區已確認乾淨、無殘留 stash
+  - Minor 留給最終審查：renderBanner 的 dataset.priority 是死碼；橫幅優先級只靠 updateBanner
+    裡兩個 if/return 的順序保證，沒有結構性防護（Task 10 加第三種橫幅時要注意）；
+    saveError 已設定時仍會呼叫 runningRef()，多一次 localStorage 往返

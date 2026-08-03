@@ -31,3 +31,11 @@ Task 6: complete (commits 19e0724..38c5f07, review clean after 2 fix rounds)
   - 控制端量測：390px 與 320px 皆無水平溢出、無 <16px 控制項、無 <44px 觸控目標
   - 環境限制：Browser 面板無法合成畫面，全程無法截圖，UI 驗證靠 DOM 事件與計算樣式
   - Minor 留給最終審查：.rejected 是無範圍的類別選擇器
+Task 7: complete (commits 6f478f2..4f4d4f2, review clean after 1 fix round)
+  - 實作者自行發現並修正：runningRef() 索引過期時沒有回退到 findRunning(day)
+  - 修正：syncRunningMeta 會無條件覆蓋索引，導致跨日未結束段落被孤立（提醒永遠不會再出現）
+  - 規格矛盾已解：「同一時間只允許一段進行中」與「先不管它直接開新的」不可能並存。
+    改為「同一天最多一段進行中」；按鈕只看當天 findRunning(day)，索引只服務跨日提醒橫幅。
+    spec 與 plan 都已同步
+  - Minor 留給最終審查：syncRunningMeta 與 runningRef 會重複寫入同一個 meta 值；
+    findRunning 只回傳第一筆，使用者手動編輯時間仍可在同一天造出兩段「進行中」

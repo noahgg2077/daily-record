@@ -1349,7 +1349,6 @@ input, button, textarea, select { font: inherit; font-size: 16px; }
   cursor: pointer;
 }
 .time-btn.empty { color: var(--muted); }
-.time-btn.rejected { color: var(--danger); }
 .time-input {
   width: 5.5em;
   border: 0;
@@ -1392,7 +1391,14 @@ input, button, textarea, select { font: inherit; font-size: 16px; }
 .score-value.unset { color: var(--muted); }
 .score-value.pos { color: #1c6b2f; }
 .score-value.neg { color: var(--danger); }
-.score-value.rejected { color: var(--danger); }
+
+/* 拒絕閃示：不能只靠文字顏色，負分數本身就是紅字，會蓋掉這個訊號。
+   改用背景色 + 外框光暈，不論控制項原本是什麼顏色都看得出來。 */
+.rejected {
+  background: #fdecea;
+  box-shadow: 0 0 0 2px var(--danger);
+  border-radius: 8px;
+}
 .score-input {
   font-size: 40px; font-weight: 700; width: 3em; text-align: center;
   border: 0; border-bottom: 2px solid var(--accent); background: transparent;
@@ -1421,17 +1427,35 @@ input[type=range].slider::-webkit-slider-thumb {
 ```js
 import { duration, formatDuration, parseTimeInput } from "../clock.js";
 
+/** 每個控制項目前掛著的「移除 .rejected」計時器 id，讓重複觸發不會互相打架。 */
+const rejectedTimers = new WeakMap();
+
 /**
  * 關閉行內編輯器：把 input 換回原本的顯示控制項（button）。
  * 不合法輸入走這裡時傳入 { reject: true }：不寫入任何值，只是把控制項換回來，
  * 並短暫套用 .rejected 讓使用者看到「這次輸入被拒絕了」；
  * 使用者按 Escape 主動取消則不傳，安靜復原、沒有紅色提示。
+ *
+ * 無論哪個分支，一律先清掉這個控制項上一輪可能還沒結束的閃示：
+ * 否則「打錯→閃紅→1.2 秒內又打對」會讓剛存好的正確值被舊計時器誤判成拒絕狀態，
+ * Escape 取消也可能繼承前一次殘留的紅框，兩次連續拒絕還會互相搶著把 class 提早拿掉。
  */
 function closeEditor(input, control, { reject = false } = {}) {
   input.replaceWith(control);
+
+  const pending = rejectedTimers.get(control);
+  if (pending !== undefined) clearTimeout(pending);
+  control.classList.remove("rejected");
+
   if (reject) {
     control.classList.add("rejected");
-    setTimeout(() => control.classList.remove("rejected"), 1200);
+    const id = setTimeout(() => {
+      control.classList.remove("rejected");
+      rejectedTimers.delete(control);
+    }, 1200);
+    rejectedTimers.set(control, id);
+  } else {
+    rejectedTimers.delete(control);
   }
 }
 

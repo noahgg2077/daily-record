@@ -2249,15 +2249,28 @@ export function renderBanner(container, banner) {
 
 - [ ] **Step 3: 在 `js/main.js` 接上日期列與橫幅**
 
-新增 import 與狀態，並在檔案頂部區塊加入：
+把 `js/main.js` 改成以下完整內容。
+
+`updateBanner()` 的兩個細節不能簡化掉，否則會退回成真實存在過的缺陷：
+1. **先呼叫 `runningRef()`、後讀 `saveError`。** `runningRef()` 會同步寫 localStorage 修復索引，那次寫入若失敗會巢狀觸發錯誤處理器並設定 `saveError`。先讀就會拿到過期的值。
+2. **重入旗標。** 有了第 1 點，巢狀呼叫會再次進入 `runningRef()`，可能無限遞迴。旗標讓巢狀那次直接返回，由最外層負責繪製。
 
 ```js
+import { nowHHMM, shiftISO, todayISO } from "./clock.js";
+import { blankEntry, findRunning, normalizeDay } from "./model.js";
+import { createStore } from "./store.js";
+import { renderEntryCard } from "./ui/entry-card.js";
 import { renderBanner, renderDayHeader } from "./ui/day-header.js";
-import { shiftISO } from "./clock.js";
+import { openMenu } from "./ui/menu.js";
 
+const store = createStore();
+const listEl = document.getElementById("list");
+const btnEl = document.getElementById("mainbtn");
 const headerEl = document.getElementById("header");
 const bannerEl = document.getElementById("banner");
 
+let date = todayISO();
+let day = normalizeDay(null);
 let saveError = null;   // 寫入失敗時常駐，成功寫入才清除
 
 const header = renderDayHeader({
@@ -2283,28 +2296,169 @@ store.on("error", () => {
   updateBanner();
 });
 
+// updateBanner() 的重入鎖。runningRef() 可能同步呼叫 store.setMeta/clearMeta
+// 去修補過期的 meta:running 索引；那些呼叫若寫入失敗，會同步 emit "error"，
+// 而 "error" 監聽器會設定 saveError 並「重入」呼叫 updateBanner()。
+// 見下方 updateBanner() 內的完整說明。
+let updatingBanner = false;
+
 /** 依優先級挑出唯一要顯示的橫幅。 */
 function updateBanner() {
-  if (saveError) {
-    renderBanner(bannerEl, { kind: "error", text: saveError });
-    return;
+  // 這個鎖只讓最外層呼叫負責畫橫幅：runningRef() 內部觸發的 "error" 事件
+  // 會重入呼叫這個函式，若沒有鎖擋住，內層呼叫會再次呼叫 runningRef()，
+  // 一旦又寫入失敗就會無窮遞迴。有鎖之後，內層呼叫直接跳過、什麼都不畫，
+  // 由外層呼叫在 runningRef() 執行完之後接手。
+  if (updatingBanner) return;
+  updatingBanner = true;
+  try {
+    // 一定要先呼叫 runningRef()，之後才讀 saveError：runningRef() 可能
+    // 同步觸發 meta 寫入失敗，把 saveError 設成非 null。如果反過來先讀
+    // saveError 再呼叫 runningRef()，讀到的會是寫入失敗「之前」的舊值——
+    // 紅色警示會被內層的重入呼叫正確畫出來，但外層呼叫接著又用資訊橫幅
+    // 或空白把它蓋掉。不要把這兩行的順序換回去。
+    const ref = runningRef();
+    if (saveError) {
+      renderBanner(bannerEl, { kind: "error", text: saveError });
+      return;
+    }
+    if (ref && ref.date !== date) {
+      renderBanner(bannerEl, {
+        kind: "info",
+        text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
+        onClick: () => load(ref.date)
+      });
+      return;
+    }
+    renderBanner(bannerEl, null);
+  } finally {
+    updatingBanner = false;
   }
-  const ref = runningRef();
-  if (ref && ref.date !== date) {
-    renderBanner(bannerEl, {
-      kind: "info",
-      text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
-      onClick: () => load(ref.date)
-    });
-    return;
-  }
-  renderBanner(bannerEl, null);
 }
-```
 
-`load()` 改為：
+function openMainMenu() { openMenu({ items: [] }); }
 
-```js
+function save() { store.saveDay(date, day); }
+
+function renderList() {
+  listEl.replaceChildren();
+  if (day.entries.length === 0) {
+    const hint = document.createElement("p");
+    hint.className = "empty-hint";
+    hint.textContent = "今天還沒有紀錄。";
+    listEl.append(hint);
+    return;
+  }
+  for (const entry of day.entries) {
+    listEl.append(renderEntryCard(entry, {
+      onPatch: patch => {
+        Object.assign(entry, patch);
+        if ("start" in patch || "end" in patch) syncRunningMeta();
+        save();
+        renderMainButton();
+      },
+      onDelete: () => {
+        day.entries = day.entries.filter(e => e.id !== entry.id);
+        save();
+        renderList();
+      }
+    }));
+  }
+}
+
+/**
+ * 讓 meta:running 索引跟得上「今天」的實際資料，但絕不覆蓋一個仍然有效、
+ * 指向別天未結束段落的索引——那是留給之後提醒用的，不能因為今天的編輯動作
+ * 就被清掉或改指到今天。runningRef() 會驗證索引是否仍然成立，這裡直接借用
+ * 它的結果做判斷，不再自己寫一套平行的驗證邏輯。
+ */
+function syncRunningMeta() {
+  const running = findRunning(day);
+  const ref = runningRef();
+  if (running) {
+    if (!ref || ref.date === date) {
+      store.setMeta("running", { date, entryId: running.id });
+    }
+    // 否則：ref 有效地指向別天仍在跑的段落，保留它，不要動。
+  } else if (ref && ref.date === date) {
+    store.clearMeta("running");
+  }
+}
+
+/**
+ * 目前未結束的段落，可能不在當前檢視的日期。
+ * 索引（meta:running）只是加速查找的捷徑；當它跟資料對不上時，
+ * 以「目前畫面上這天」的實際資料為準重建索引，而不是直接當作沒有東西在跑——
+ * 否則畫面上明明有一張卡片顯示「進行中」，按鈕卻會說「開始一段」。
+ */
+function runningRef() {
+  const meta = store.getMeta("running");
+  if (meta && meta.date && meta.entryId) {
+    const target = meta.date === date ? day : store.loadDay(meta.date);
+    const entry = target.entries.find(e => e.id === meta.entryId);
+    if (entry && entry.start && !entry.end) return { ...meta, entry };
+  }
+  const running = findRunning(day);
+  if (running) {
+    store.setMeta("running", { date, entryId: running.id });
+    return { date, entryId: running.id, entry: running };
+  }
+  if (meta) store.clearMeta("running");   // 索引過期而且這天也沒有真的在跑，才清掉
+  return null;
+}
+
+function startEntry() {
+  const entry = blankEntry({ start: nowHHMM() });
+  day.entries.push(entry);
+  // 用同一套判斷邏輯決定索引該不該動：如果索引仍有效地指向別天未結束的
+  // 段落，這裡新開的今天段落不會去搶那個位置。
+  syncRunningMeta();
+  save();
+  renderList();
+  renderMainButton();
+  const card = listEl.querySelector(`[data-id="${entry.id}"] .task-input`);
+  if (card) card.focus();
+}
+
+/** 按鈕只處理「目前畫面上這天」的段落，entry 必為 findRunning(day) 的結果。 */
+function stopEntry(entry) {
+  entry.end = nowHHMM();
+  save();
+  // 索引若指向的正是這筆剛結束的段落就一併清掉；若指向別天仍有效的段落則保留。
+  syncRunningMeta();
+  renderList();
+  renderMainButton();
+}
+
+function renderMainButton() {
+  const running = findRunning(day);
+  const b = document.createElement("button");
+  b.type = "button";
+
+  if (running) {
+    b.className = "stop";
+    b.textContent = "結束這段";
+    b.addEventListener("click", () => stopEntry(running));
+  } else {
+    b.textContent = "開始一段";
+    b.addEventListener("click", () => {
+      const ref = runningRef();
+      if (ref && ref.date !== date) {
+        openMenu({
+          title: `${ref.date} 的「${ref.entry.task || "未命名"}」從 ${ref.entry.start} 開始，還沒有結束時間。`,
+          items: [
+            { label: `跳到 ${ref.date} 去補結束時間`, onSelect: () => load(ref.date) },
+            { label: "先不管它，直接開始新的一段", onSelect: startEntry }
+          ]
+        });
+      } else {
+        startEntry();
+      }
+    });
+  }
+
+  btnEl.replaceChildren(b);
+}
+
 function load(nextDate) {
   store.flush();
   date = nextDate;
@@ -2314,12 +2468,12 @@ function load(nextDate) {
   renderMainButton();
   updateBanner();
 }
-```
 
-暫時加入空的 `openMainMenu`（Task 9 補完）：
+// 離開頁面前把待寫入的資料落地，避免防抖期間關掉 App 就掉最後一筆。
+addEventListener("pagehide", () => store.flush());
+addEventListener("visibilitychange", () => { if (document.hidden) store.flush(); });
 
-```js
-function openMainMenu() { openMenu({ items: [] }); }
+load(date);
 ```
 
 - [ ] **Step 4: 在瀏覽器驗證日期列**

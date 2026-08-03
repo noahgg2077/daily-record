@@ -39,13 +39,21 @@ function renderList() {
   }
 }
 
-/** 以當天實際資料為準，重建 meta:running。 */
+/**
+ * 讓 meta:running 索引跟得上「今天」的實際資料，但絕不覆蓋一個仍然有效、
+ * 指向別天未結束段落的索引——那是留給之後提醒用的，不能因為今天的編輯動作
+ * 就被清掉或改指到今天。runningRef() 會驗證索引是否仍然成立，這裡直接借用
+ * 它的結果做判斷，不再自己寫一套平行的驗證邏輯。
+ */
 function syncRunningMeta() {
   const running = findRunning(day);
-  const meta = store.getMeta("running");
+  const ref = runningRef();
   if (running) {
-    store.setMeta("running", { date, entryId: running.id });
-  } else if (meta && meta.date === date) {
+    if (!ref || ref.date === date) {
+      store.setMeta("running", { date, entryId: running.id });
+    }
+    // 否則：ref 有效地指向別天仍在跑的段落，保留它，不要動。
+  } else if (ref && ref.date === date) {
     store.clearMeta("running");
   }
 }
@@ -75,7 +83,9 @@ function runningRef() {
 function startEntry() {
   const entry = blankEntry({ start: nowHHMM() });
   day.entries.push(entry);
-  store.setMeta("running", { date, entryId: entry.id });
+  // 用同一套判斷邏輯決定索引該不該動：如果索引仍有效地指向別天未結束的
+  // 段落，這裡新開的今天段落不會去搶那個位置。
+  syncRunningMeta();
   save();
   renderList();
   renderMainButton();
@@ -83,45 +93,41 @@ function startEntry() {
   if (card) card.focus();
 }
 
-function stopEntry(ref) {
-  ref.entry.end = nowHHMM();
-  if (ref.date === date) {
-    save();
-  } else {
-    const other = store.loadDay(ref.date);
-    const target = other.entries.find(e => e.id === ref.entryId);
-    if (target) target.end = ref.entry.end;
-    store.saveDay(ref.date, other);
-    store.flush();
-  }
-  store.clearMeta("running");
+/** 按鈕只處理「目前畫面上這天」的段落，entry 必為 findRunning(day) 的結果。 */
+function stopEntry(entry) {
+  entry.end = nowHHMM();
+  save();
+  // 索引若指向的正是這筆剛結束的段落就一併清掉；若指向別天仍有效的段落則保留。
+  syncRunningMeta();
   renderList();
   renderMainButton();
 }
 
 function renderMainButton() {
-  const ref = runningRef();
+  const running = findRunning(day);
   const b = document.createElement("button");
   b.type = "button";
 
-  if (ref && ref.date === date) {
+  if (running) {
     b.className = "stop";
     b.textContent = "結束這段";
-    b.addEventListener("click", () => stopEntry(ref));
-  } else if (ref) {
-    b.textContent = "開始一段";
-    b.addEventListener("click", () => {
-      openMenu({
-        title: `${ref.date} 的「${ref.entry.task || "未命名"}」從 ${ref.entry.start} 開始，還沒有結束時間。`,
-        items: [
-          { label: `跳到 ${ref.date} 去補結束時間`, onSelect: () => load(ref.date) },
-          { label: "先不管它，直接開始新的一段", onSelect: startEntry }
-        ]
-      });
-    });
+    b.addEventListener("click", () => stopEntry(running));
   } else {
     b.textContent = "開始一段";
-    b.addEventListener("click", startEntry);
+    b.addEventListener("click", () => {
+      const ref = runningRef();
+      if (ref && ref.date !== date) {
+        openMenu({
+          title: `${ref.date} 的「${ref.entry.task || "未命名"}」從 ${ref.entry.start} 開始，還沒有結束時間。`,
+          items: [
+            { label: `跳到 ${ref.date} 去補結束時間`, onSelect: () => load(ref.date) },
+            { label: "先不管它，直接開始新的一段", onSelect: startEntry }
+          ]
+        });
+      } else {
+        startEntry();
+      }
+    });
   }
 
   btnEl.replaceChildren(b);

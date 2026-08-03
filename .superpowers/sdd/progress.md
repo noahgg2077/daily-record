@@ -60,3 +60,5 @@ Task 10: complete (commits 88a00a5..6447a73, review clean, no fix round)
   - 測試數 74 → 80
   - Minor 留給最終審查：lastExport 若在未來（時鐘被調慢）會永遠不提醒；
     14 天邊界值與未來時間戳沒有測試涵蓋
+Task 11: complete (commits 24ff72d..f3333ee, review clean, no fix round)
+  - 控制端目視確認 icon-512.png：深色底、白色「記」置中、無裁切

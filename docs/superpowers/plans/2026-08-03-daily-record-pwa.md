@@ -1355,7 +1355,7 @@ input[type=range].slider::-webkit-slider-thumb {
 - [ ] **Step 3: 實作 `js/ui/entry-card.js`**
 
 ```js
-import { duration, formatDuration, parseTimeInput, nowHHMM } from "../clock.js";
+import { duration, formatDuration, parseTimeInput } from "../clock.js";
 
 /** 建立一張任務卡片。卡片自行更新內部 DOM，不觸發整頁重繪。 */
 export function renderEntryCard(entry, { onPatch, onDelete }) {
@@ -1562,11 +1562,6 @@ export function renderEntryCard(entry, { onPatch, onDelete }) {
       slider.value = String(s ?? 0);
     }
   }
-}
-
-/** 供外部（主按鈕）使用：把當下時間寫進 entry 的欄位。 */
-export function stampNow(entry, field) {
-  entry[field] = nowHHMM();
 }
 ```
 

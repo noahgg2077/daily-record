@@ -12,13 +12,12 @@ export function parseTimeInput(raw) {
     h = Number(colon[1]);
     m = Number(colon[2]);
   } else {
-    const digits = s.replace(/\D/g, "");
-    if (digits.length === 3) {
-      h = Number(digits.slice(0, 1));
-      m = Number(digits.slice(1));
-    } else if (digits.length === 4) {
-      h = Number(digits.slice(0, 2));
-      m = Number(digits.slice(2));
+    if (s.match(/^\d{3}$/)) {
+      h = Number(s.slice(0, 1));
+      m = Number(s.slice(1));
+    } else if (s.match(/^\d{4}$/)) {
+      h = Number(s.slice(0, 2));
+      m = Number(s.slice(2));
     } else {
       return null;
     }

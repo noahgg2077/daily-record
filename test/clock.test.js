@@ -7,6 +7,7 @@ import {
 test("parseTimeInput 接受四位數字", () => {
   assert.equal(parseTimeInput("0912"), "09:12");
   assert.equal(parseTimeInput("1045"), "10:45");
+  assert.equal(parseTimeInput("  0912  "), "09:12", "前後空白會被去掉");
 });
 
 test("parseTimeInput 接受三位數字，第一位當小時", () => {
@@ -16,6 +17,7 @@ test("parseTimeInput 接受三位數字，第一位當小時", () => {
 test("parseTimeInput 接受已經有冒號的格式", () => {
   assert.equal(parseTimeInput("9:12"), "09:12");
   assert.equal(parseTimeInput("09:12"), "09:12");
+  assert.equal(parseTimeInput("0:00"), "00:00", "午夜");
 });
 
 test("parseTimeInput 拒絕不合法的時間", () => {
@@ -27,6 +29,10 @@ test("parseTimeInput 拒絕不合法的時間", () => {
   assert.equal(parseTimeInput(""), null);
   assert.equal(parseTimeInput(null), null);
   assert.equal(parseTimeInput(undefined), null);
+  assert.equal(parseTimeInput("09-12"), null, "夾雜分隔符不接受");
+  assert.equal(parseTimeInput("09.12"), null, "夾雜分隔符不接受");
+  assert.equal(parseTimeInput("a9!b1@2#"), null, "夾雜雜訊不接受");
+  assert.equal(parseTimeInput("-100"), null, "負號不接受");
 });
 
 test("nowHHMM 補零到兩位", () => {

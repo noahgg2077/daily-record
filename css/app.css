@@ -58,6 +58,7 @@ input, button, textarea, select { font: inherit; font-size: 16px; }
   cursor: pointer;
 }
 .time-btn.empty { color: var(--muted); }
+.time-btn.rejected { color: var(--danger); }
 .time-input {
   width: 5.5em;
   border: 0;
@@ -100,10 +101,12 @@ input, button, textarea, select { font: inherit; font-size: 16px; }
 .score-value.unset { color: var(--muted); }
 .score-value.pos { color: #1c6b2f; }
 .score-value.neg { color: var(--danger); }
+.score-value.rejected { color: var(--danger); }
 .score-input {
   font-size: 40px; font-weight: 700; width: 3em; text-align: center;
   border: 0; border-bottom: 2px solid var(--accent); background: transparent;
 }
+.score-input.invalid { border-bottom-color: var(--danger); color: var(--danger); }
 input[type=range].slider {
   -webkit-appearance: none; appearance: none;
   width: 100%; height: 44px; background: transparent; margin: 4px 0 0;

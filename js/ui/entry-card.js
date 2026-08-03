@@ -1,5 +1,19 @@
 import { duration, formatDuration, parseTimeInput } from "../clock.js";
 
+/**
+ * 關閉行內編輯器：把 input 換回原本的顯示控制項（button）。
+ * 不合法輸入走這裡時傳入 { reject: true }：不寫入任何值，只是把控制項換回來，
+ * 並短暫套用 .rejected 讓使用者看到「這次輸入被拒絕了」；
+ * 使用者按 Escape 主動取消則不傳，安靜復原、沒有紅色提示。
+ */
+function closeEditor(input, control, { reject = false } = {}) {
+  input.replaceWith(control);
+  if (reject) {
+    control.classList.add("rejected");
+    setTimeout(() => control.classList.remove("rejected"), 1200);
+  }
+}
+
 /** 建立一張任務卡片。卡片自行更新內部 DOM，不觸發整頁重繪。 */
 export function renderEntryCard(entry, { onPatch, onDelete }) {
   const el = document.createElement("div");
@@ -70,22 +84,34 @@ export function renderEntryCard(entry, { onPatch, onDelete }) {
       if (raw === "") {
         entry[field] = null;
         onPatch({ [field]: null });
-      } else {
-        const parsed = parseTimeInput(raw);
-        if (parsed === null) {
-          input.classList.add("invalid");
-          return;                       // 不合法就留在編輯狀態，不寫入
-        }
-        entry[field] = parsed;
-        onPatch({ [field]: parsed });
+        closeEditor(input, btn);
+        refreshTime();
+        return;
       }
-      input.replaceWith(btn);
+      const parsed = parseTimeInput(raw);
+      if (parsed === null) {
+        closeEditor(input, btn, { reject: true }); // 不合法：不寫入，還原並閃紅提示
+        return;
+      }
+      entry[field] = parsed;
+      onPatch({ [field]: parsed });
+      closeEditor(input, btn);
       refreshTime();
     };
 
     input.addEventListener("blur", commit);
-    input.addEventListener("keydown", e => { if (e.key === "Enter") input.blur(); });
-    input.addEventListener("input", () => input.classList.remove("invalid"));
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        input.blur();
+      } else if (e.key === "Escape") {
+        input.removeEventListener("blur", commit); // 明確取消：不觸發 commit，不寫入，不閃紅
+        closeEditor(input, btn);
+      }
+    });
+    input.addEventListener("input", () => {
+      const raw = input.value.trim();
+      input.classList.toggle("invalid", raw !== "" && parseTimeInput(raw) === null);
+    });
   }
 
   function refreshTime() {
@@ -170,31 +196,48 @@ export function renderEntryCard(entry, { onPatch, onDelete }) {
       const input = document.createElement("input");
       input.className = "score-input";
       input.type = "text";
-      input.inputMode = "numeric";
+      // 刻意不設 inputMode="numeric"：iOS 的數字鍵盤沒有負號鍵，會讓 −10..−1 打不出來。
       input.value = entry.score === null ? "" : String(entry.score);
       input.placeholder = "—";
       value.replaceWith(input);
       input.focus();
       input.select();
 
+      const isValidScore = n => Number.isInteger(n) && n >= -10 && n <= 10;
+
       const commit = () => {
         const raw = input.value.trim();
         if (raw === "") {
           entry.score = null;
           onPatch({ score: null });
-        } else {
-          const n = Number(raw);
-          if (Number.isInteger(n) && n >= -10 && n <= 10) {
-            entry.score = n;
-            onPatch({ score: n });
-          }
+          closeEditor(input, value);
+          refreshScore();
+          return;
         }
-        input.replaceWith(value);
+        const n = Number(raw);
+        if (!isValidScore(n)) {
+          closeEditor(input, value, { reject: true }); // 不合法：不寫入，還原並閃紅提示
+          return;
+        }
+        entry.score = n;
+        onPatch({ score: n });
+        closeEditor(input, value);
         refreshScore();
       };
 
       input.addEventListener("blur", commit);
-      input.addEventListener("keydown", e => { if (e.key === "Enter") input.blur(); });
+      input.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+          input.blur();
+        } else if (e.key === "Escape") {
+          input.removeEventListener("blur", commit); // 明確取消：不觸發 commit，不寫入，不閃紅
+          closeEditor(input, value);
+        }
+      });
+      input.addEventListener("input", () => {
+        const raw = input.value.trim();
+        input.classList.toggle("invalid", raw !== "" && !isValidScore(Number(raw)));
+      });
     }
 
     function refreshScore() {

@@ -10,6 +10,10 @@
 
 **規格來源：** `docs/superpowers/specs/2026-08-03-daily-record-pwa-design.md`
 
+> **關於 Task 2-10 的程式碼區塊：** 這些區塊是撰寫計畫當下的設計意圖。實作與審查過程中發現並修正了多處真實缺陷，**倉庫裡出貨的程式碼才是準據**，`docs/superpowers/specs/` 下的規格文件亦已同步。修正紀錄見 `.superpowers/sdd/progress.md`。
+
+---
+
 ## Global Constraints
 
 - 不使用任何 npm 套件、不使用打包工具。`package.json` 只為了宣告 `"type": "module"` 而存在，不得出現 `dependencies` 或 `devDependencies`。

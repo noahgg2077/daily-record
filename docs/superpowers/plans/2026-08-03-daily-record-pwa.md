@@ -10,10 +10,14 @@
 
 **規格來源：** `docs/superpowers/specs/2026-08-03-daily-record-pwa-design.md`
 
+> **關於 Task 2-10 的程式碼區塊：** 這些區塊是撰寫計畫當下的設計意圖。實作與審查過程中發現並修正了多處真實缺陷，**倉庫裡出貨的程式碼才是準據**，`docs/superpowers/specs/` 下的規格文件亦已同步。修正紀錄見 `.superpowers/sdd/progress.md`。
+
+---
+
 ## Global Constraints
 
 - 不使用任何 npm 套件、不使用打包工具。`package.json` 只為了宣告 `"type": "module"` 而存在，不得出現 `dependencies` 或 `devDependencies`。
-- 測試一律用 `node --test`（Node 24 內建）。執行指令固定為 `node --test test/`。
+- 測試一律用 `node --test`（Node 24 內建）。執行指令固定為 `node --test "test/**/*.test.js"`。注意：`node --test test/` 這種目錄形式在 Node 24.16 的 Windows 上會把目錄當模組解析而失敗，不要用。
 - 所有 `.js` 使用 ES module 語法（`import` / `export`），瀏覽器以 `<script type="module">` 載入。
 - **所有輸入框字級必須 ≥ 16px**，避免 iOS 聚焦時自動放大畫面。
 - **`score: 0` 與 `score: null` 必須嚴格區分**：0 是「不好不壞」，null 是「尚未評分」。任何轉換、序列化、顯示都不得把兩者混為一談。
@@ -60,7 +64,7 @@
 
 **Interfaces:**
 - Consumes: 無
-- Produces: 可執行的 `node --test test/`；可用的本機預覽伺服器 `daily`
+- Produces: 可執行的 `node --test "test/**/*.test.js"`；可用的本機預覽伺服器 `daily`
 
 - [ ] **Step 1: 建立 `package.json`**
 
@@ -98,7 +102,7 @@ test("測試環境可執行 ES modules", () => {
 - [ ] **Step 4: 執行測試確認環境正常**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# pass 1`、`# fail 0`
@@ -174,6 +178,7 @@ import {
 test("parseTimeInput 接受四位數字", () => {
   assert.equal(parseTimeInput("0912"), "09:12");
   assert.equal(parseTimeInput("1045"), "10:45");
+  assert.equal(parseTimeInput("  0912  "), "09:12", "前後空白會被去掉");
 });
 
 test("parseTimeInput 接受三位數字，第一位當小時", () => {
@@ -183,6 +188,7 @@ test("parseTimeInput 接受三位數字，第一位當小時", () => {
 test("parseTimeInput 接受已經有冒號的格式", () => {
   assert.equal(parseTimeInput("9:12"), "09:12");
   assert.equal(parseTimeInput("09:12"), "09:12");
+  assert.equal(parseTimeInput("0:00"), "00:00", "午夜");
 });
 
 test("parseTimeInput 拒絕不合法的時間", () => {
@@ -191,6 +197,10 @@ test("parseTimeInput 拒絕不合法的時間", () => {
   assert.equal(parseTimeInput("0999"), null, "99 分不存在");
   assert.equal(parseTimeInput("12"), null, "位數不足");
   assert.equal(parseTimeInput("123456"), null, "位數過多");
+  assert.equal(parseTimeInput("09-12"), null, "夾雜分隔符不接受");
+  assert.equal(parseTimeInput("09.12"), null, "夾雜分隔符不接受");
+  assert.equal(parseTimeInput("a9!b1@2#"), null, "夾雜雜訊不接受");
+  assert.equal(parseTimeInput("-100"), null, "負號不接受");
   assert.equal(parseTimeInput(""), null);
   assert.equal(parseTimeInput(null), null);
   assert.equal(parseTimeInput(undefined), null);
@@ -267,13 +277,14 @@ export function parseTimeInput(raw) {
     h = Number(colon[1]);
     m = Number(colon[2]);
   } else {
-    const digits = s.replace(/\D/g, "");
-    if (digits.length === 3) {
-      h = Number(digits.slice(0, 1));
-      m = Number(digits.slice(1));
-    } else if (digits.length === 4) {
-      h = Number(digits.slice(0, 2));
-      m = Number(digits.slice(2));
+    // 必須整串都是數字。不剝除雜訊字元 —— 那會把 "-100" 讀成 01:00，
+    // 而規格要求無法解析的輸入必須被拒絕、讓欄位標紅。
+    if (s.match(/^\d{3}$/)) {
+      h = Number(s.slice(0, 1));
+      m = Number(s.slice(1));
+    } else if (s.match(/^\d{4}$/)) {
+      h = Number(s.slice(0, 2));
+      m = Number(s.slice(2));
     } else {
       return null;
     }
@@ -611,14 +622,15 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
   - `options`: `{ storage?, delay?: number, now?: () => number }`
   - `store.on(event: "saving"|"saved"|"error", fn)`
   - `store.loadDay(date) → Day`
-  - `store.saveDay(date, day) → void`（防抖）
-  - `store.flush() → { ok: boolean, error?: Error }`
+  - `store.saveDay(date, day) → void`（防抖；存活參照，換日期時先把上一天落地）
+  - `store.flush() → { ok: boolean, error?: Error }`（無待寫入資料時回報模組健康狀態）
   - `store.listDays() → string[]`（新到舊）
   - `store.loadAllDays() → { [date]: Day }`
   - `store.deleteDay(date) → void`
   - `store.getMeta(name) → any | null`
-  - `store.setMeta(name, value) → void`
+  - `store.setMeta(name, value) → { ok: boolean, error?: Error }`
   - `store.clearMeta(name) → void`
+  - `store.failures() → string[]`（尚未寫入成功的 key，已排序）
 
 - [ ] **Step 1: 建立 localStorage 測試替身**
 
@@ -818,23 +830,35 @@ export function createStore({
   const listeners = { saving: [], saved: [], error: [] };
   let timer = null;
   let pending = null;
+  // key（例如 "day:2026-08-03"、"meta:running"、"corrupt:day:2026-08-03"）
+  // → 該 key 最近一次寫入失敗的 Error。只有對「同一個 key」的成功寫入
+  // 才能清掉它自己的紀錄；任何其他 key 的成功都不能把它洗掉。
+  const failedKeys = new Map();
 
   const emit = (evt, payload) => { for (const fn of listeners[evt]) fn(payload); };
 
   function writeNow(date, day) {
     day.updatedAt = now();
+    const key = DAY_PREFIX + date;
     try {
-      storage.setItem(DAY_PREFIX + date, JSON.stringify(day));
+      storage.setItem(key, JSON.stringify(day));
+      failedKeys.delete(key);
       emit("saved", date);
       return { ok: true };
     } catch (error) {
+      failedKeys.set(key, error);
       emit("error", error);
       return { ok: false, error };
     }
   }
 
   return {
-    on(evt, fn) { listeners[evt].push(fn); },
+    on(evt, fn) {
+      if (!listeners[evt]) {
+        throw new Error(`未知的事件名稱 "${evt}"，合法值為 saving、saved、error`);
+      }
+      listeners[evt].push(fn);
+    },
 
     loadDay(date) {
       const key = DAY_PREFIX + date;
@@ -844,12 +868,32 @@ export function createStore({
         return normalizeDay(JSON.parse(raw));
       } catch {
         // 壞掉的資料另存一份，不覆寫原始 key，至少留下救回來的可能。
-        try { storage.setItem(CORRUPT_PREFIX + key, raw); } catch { /* 存不下就算了 */ }
+        // 這份備份寫入失敗一樣要通報，不能靜默吞掉——它是唯一保留壞資料的機會。
+        const corruptKey = CORRUPT_PREFIX + key;
+        try {
+          storage.setItem(corruptKey, raw);
+          failedKeys.delete(corruptKey);
+        } catch (error) {
+          failedKeys.set(corruptKey, error);
+          emit("error", error);
+        }
         return normalizeDay(null);
       }
     },
 
+    // saveDay 存的是傳入物件的「活參照」，不是快照：呼叫端在多次按鍵之間
+    // 持續修改同一個記憶體中的 day 物件，計時器觸發時寫入的就是那個物件
+    // 當下的內容（last-write-wins）。這是刻意設計，不要改成存快照。
     saveDay(date, day) {
+      if (pending && pending.date !== date) {
+        // 換日期了：先把上一個日期待寫入的資料同步落地，
+        // 不能讓它被新日期的排程直接覆蓋、憑空消失。
+        const p = pending;
+        pending = null;
+        clearTimeout(timer);
+        timer = null;
+        writeNow(p.date, p.day);
+      }
       pending = { date, day };
       emit("saving");
       clearTimeout(timer);
@@ -862,7 +906,10 @@ export function createStore({
     },
 
     flush() {
-      if (!timer) return { ok: true };
+      if (!timer) {
+        if (failedKeys.size === 0) return { ok: true };
+        return { ok: false, error: failedKeys.values().next().value };
+      }
       clearTimeout(timer);
       timer = null;
       const p = pending;
@@ -885,7 +932,20 @@ export function createStore({
       return out;
     },
 
-    deleteDay(date) { storage.removeItem(DAY_PREFIX + date); },
+    deleteDay(date) {
+      // 同一天若還有防抖佇列裡待寫入的資料，必須先丟掉，否則後面某次
+      // flush()（例如呼叫端接著 load() 觸發的那次）會把這個已刪除的
+      // 日期重新寫回 storage——使用者看到「已刪除」，資料卻又復活。
+      // 別的日期的待寫入資料不受影響，照原本的排程繼續寫。
+      if (pending && pending.date === date) {
+        pending = null;
+        clearTimeout(timer);
+        timer = null;
+      }
+      storage.removeItem(DAY_PREFIX + date);
+      // 這天不再需要寫入了，之前的失敗紀錄（如果有）就此解除。
+      failedKeys.delete(DAY_PREFIX + date);
+    },
 
     getMeta(name) {
       const raw = storage.getItem(META_PREFIX + name);
@@ -894,14 +954,23 @@ export function createStore({
     },
 
     setMeta(name, value) {
+      const key = META_PREFIX + name;
       try {
-        storage.setItem(META_PREFIX + name, JSON.stringify(value));
+        storage.setItem(key, JSON.stringify(value));
+        failedKeys.delete(key);
+        return { ok: true };
       } catch (error) {
+        failedKeys.set(key, error);
         emit("error", error);
+        return { ok: false, error };
       }
     },
 
-    clearMeta(name) { storage.removeItem(META_PREFIX + name); }
+    clearMeta(name) { storage.removeItem(META_PREFIX + name); },
+
+    failures() {
+      return [...failedKeys.keys()].sort();
+    }
   };
 }
 ```
@@ -912,7 +981,7 @@ export function createStore({
 node --test test/store.test.js
 ```
 
-Expected: `# pass 13`、`# fail 0`
+Expected: `# pass 27`、`# fail 0`
 
 - [ ] **Step 6: Commit**
 
@@ -1093,6 +1162,11 @@ export const BACKUP_VERSION = 1;
 
 const CSV_HEADER = "日期,開始,結束,時長分鐘,任務,評分,說明";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const FORMULA_LEAD_RE = /^[=+\-@]/;
+
+/** 使用者輸入的文字欄位若以 =、+、-、@ 開頭，前面加單引號，避免被試算表當公式執行。 */
+const escapeFormula = v => (FORMULA_LEAD_RE.test(v) ? `'${v}` : v);
+
 const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
 /** 完整備份，可再匯入。 */
@@ -1111,7 +1185,7 @@ export function parseBackupJSON(text) {
   if (!obj || typeof obj !== "object") return { ok: false, error: "這個檔案不是有效的 JSON" };
   if (obj.app !== BACKUP_APP) return { ok: false, error: "這不是「每日紀錄」的備份檔" };
   if (obj.v !== BACKUP_VERSION) return { ok: false, error: `不支援的備份版本：${obj.v}` };
-  if (!obj.days || typeof obj.days !== "object") return { ok: false, error: "備份檔裡沒有任何日期資料" };
+  if (!obj.days || typeof obj.days !== "object" || Array.isArray(obj.days)) return { ok: false, error: "備份檔裡沒有任何日期資料" };
 
   const days = {};
   for (const [date, day] of Object.entries(obj.days)) {
@@ -1134,16 +1208,16 @@ export function toCSV(days) {
         e.start ?? "",
         e.end ?? "",
         mins ?? "",
-        e.task,
+        escapeFormula(e.task),
         e.score === null ? "" : e.score,
-        e.note
+        escapeFormula(e.note)
       ].map(q).join(","));
     }
     for (const p of day.pains) {
-      if (p.trim()) lines.push([date, "", "", "", "【痛點與需求】", "", p].map(q).join(","));
+      if (p.trim()) lines.push([date, "", "", "", "【痛點與需求】", "", escapeFormula(p)].map(q).join(","));
     }
   }
-  return "\uFEFF" + lines.join("\r\n");
+  return "﻿" + lines.join("\r\n");
 }
 
 export const backupFilename = todayIso => `每日紀錄備份_${todayIso}.json`;
@@ -1156,12 +1230,12 @@ export const csvFilename = todayIso => `每日紀錄_${todayIso}.csv`;
 node --test test/export.test.js
 ```
 
-Expected: `# pass 16`、`# fail 0`
+Expected: `# pass 21`、`# fail 0`
 
 - [ ] **Step 5: 執行全部測試，確認沒有互相影響**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# fail 0`
@@ -1330,10 +1404,19 @@ input, button, textarea, select { font: inherit; font-size: 16px; }
 .score-value.unset { color: var(--muted); }
 .score-value.pos { color: #1c6b2f; }
 .score-value.neg { color: var(--danger); }
+
+/* 拒絕閃示：不能只靠文字顏色，負分數本身就是紅字，會蓋掉這個訊號。
+   改用背景色 + 外框光暈，不論控制項原本是什麼顏色都看得出來。 */
+.rejected {
+  background: #fdecea;
+  box-shadow: 0 0 0 2px var(--danger);
+  border-radius: 8px;
+}
 .score-input {
   font-size: 40px; font-weight: 700; width: 3em; text-align: center;
   border: 0; border-bottom: 2px solid var(--accent); background: transparent;
 }
+.score-input.invalid { border-bottom-color: var(--danger); color: var(--danger); }
 input[type=range].slider {
   -webkit-appearance: none; appearance: none;
   width: 100%; height: 44px; background: transparent; margin: 4px 0 0;
@@ -1355,7 +1438,39 @@ input[type=range].slider::-webkit-slider-thumb {
 - [ ] **Step 3: 實作 `js/ui/entry-card.js`**
 
 ```js
-import { duration, formatDuration, parseTimeInput, nowHHMM } from "../clock.js";
+import { duration, formatDuration, parseTimeInput } from "../clock.js";
+
+/** 每個控制項目前掛著的「移除 .rejected」計時器 id，讓重複觸發不會互相打架。 */
+const rejectedTimers = new WeakMap();
+
+/**
+ * 關閉行內編輯器：把 input 換回原本的顯示控制項（button）。
+ * 不合法輸入走這裡時傳入 { reject: true }：不寫入任何值，只是把控制項換回來，
+ * 並短暫套用 .rejected 讓使用者看到「這次輸入被拒絕了」；
+ * 使用者按 Escape 主動取消則不傳，安靜復原、沒有紅色提示。
+ *
+ * 無論哪個分支，一律先清掉這個控制項上一輪可能還沒結束的閃示：
+ * 否則「打錯→閃紅→1.2 秒內又打對」會讓剛存好的正確值被舊計時器誤判成拒絕狀態，
+ * Escape 取消也可能繼承前一次殘留的紅框，兩次連續拒絕還會互相搶著把 class 提早拿掉。
+ */
+function closeEditor(input, control, { reject = false } = {}) {
+  input.replaceWith(control);
+
+  const pending = rejectedTimers.get(control);
+  if (pending !== undefined) clearTimeout(pending);
+  control.classList.remove("rejected");
+
+  if (reject) {
+    control.classList.add("rejected");
+    const id = setTimeout(() => {
+      control.classList.remove("rejected");
+      rejectedTimers.delete(control);
+    }, 1200);
+    rejectedTimers.set(control, id);
+  } else {
+    rejectedTimers.delete(control);
+  }
+}
 
 /** 建立一張任務卡片。卡片自行更新內部 DOM，不觸發整頁重繪。 */
 export function renderEntryCard(entry, { onPatch, onDelete }) {
@@ -1427,22 +1542,34 @@ export function renderEntryCard(entry, { onPatch, onDelete }) {
       if (raw === "") {
         entry[field] = null;
         onPatch({ [field]: null });
-      } else {
-        const parsed = parseTimeInput(raw);
-        if (parsed === null) {
-          input.classList.add("invalid");
-          return;                       // 不合法就留在編輯狀態，不寫入
-        }
-        entry[field] = parsed;
-        onPatch({ [field]: parsed });
+        closeEditor(input, btn);
+        refreshTime();
+        return;
       }
-      input.replaceWith(btn);
+      const parsed = parseTimeInput(raw);
+      if (parsed === null) {
+        closeEditor(input, btn, { reject: true }); // 不合法：不寫入，還原並閃紅提示
+        return;
+      }
+      entry[field] = parsed;
+      onPatch({ [field]: parsed });
+      closeEditor(input, btn);
       refreshTime();
     };
 
     input.addEventListener("blur", commit);
-    input.addEventListener("keydown", e => { if (e.key === "Enter") input.blur(); });
-    input.addEventListener("input", () => input.classList.remove("invalid"));
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        input.blur();
+      } else if (e.key === "Escape") {
+        input.removeEventListener("blur", commit); // 明確取消：不觸發 commit，不寫入，不閃紅
+        closeEditor(input, btn);
+      }
+    });
+    input.addEventListener("input", () => {
+      const raw = input.value.trim();
+      input.classList.toggle("invalid", raw !== "" && parseTimeInput(raw) === null);
+    });
   }
 
   function refreshTime() {
@@ -1527,31 +1654,48 @@ export function renderEntryCard(entry, { onPatch, onDelete }) {
       const input = document.createElement("input");
       input.className = "score-input";
       input.type = "text";
-      input.inputMode = "numeric";
+      // 刻意不設 inputMode="numeric"：iOS 的數字鍵盤沒有負號鍵，會讓 −10..−1 打不出來。
       input.value = entry.score === null ? "" : String(entry.score);
       input.placeholder = "—";
       value.replaceWith(input);
       input.focus();
       input.select();
 
+      const isValidScore = n => Number.isInteger(n) && n >= -10 && n <= 10;
+
       const commit = () => {
         const raw = input.value.trim();
         if (raw === "") {
           entry.score = null;
           onPatch({ score: null });
-        } else {
-          const n = Number(raw);
-          if (Number.isInteger(n) && n >= -10 && n <= 10) {
-            entry.score = n;
-            onPatch({ score: n });
-          }
+          closeEditor(input, value);
+          refreshScore();
+          return;
         }
-        input.replaceWith(value);
+        const n = Number(raw);
+        if (!isValidScore(n)) {
+          closeEditor(input, value, { reject: true }); // 不合法：不寫入，還原並閃紅提示
+          return;
+        }
+        entry.score = n;
+        onPatch({ score: n });
+        closeEditor(input, value);
         refreshScore();
       };
 
       input.addEventListener("blur", commit);
-      input.addEventListener("keydown", e => { if (e.key === "Enter") input.blur(); });
+      input.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+          input.blur();
+        } else if (e.key === "Escape") {
+          input.removeEventListener("blur", commit); // 明確取消：不觸發 commit，不寫入，不閃紅
+          closeEditor(input, value);
+        }
+      });
+      input.addEventListener("input", () => {
+        const raw = input.value.trim();
+        input.classList.toggle("invalid", raw !== "" && !isValidScore(Number(raw)));
+      });
     }
 
     function refreshScore() {
@@ -1562,11 +1706,6 @@ export function renderEntryCard(entry, { onPatch, onDelete }) {
       slider.value = String(s ?? 0);
     }
   }
-}
-
-/** 供外部（主按鈕）使用：把當下時間寫進 entry 的欄位。 */
-export function stampNow(entry, field) {
-  entry[field] = nowHHMM();
 }
 ```
 
@@ -1766,32 +1905,174 @@ export function openMenu({ title = "", items }) {
 
 - [ ] **Step 3: 在 `js/main.js` 加入主按鈕邏輯**
 
-把 Step 4 的除錯入口 `globalThis.__addEntry` 刪掉，改為以下內容（新增 import 與 `renderMainButton`，並在 `load()` 末端呼叫它）：
+把 Task 6 留下的除錯入口 `globalThis.__addEntry` 刪掉，並把 `js/main.js` 改成以下完整內容。
+
+重點分工：**底部按鈕只看當天的資料**（`findRunning(day)`），不看索引；索引 `meta:running` 只服務 Task 8 的跨日提醒橫幅，且在它仍有效地指向別天未結束的段落時，當天的編輯動作不得覆蓋它。
 
 ```js
-import { nowHHMM, todayISO } from "./clock.js";
-import { blankEntry, findRunning, normalizeDay } from "./model.js";
+import { nowHHMM, shiftISO, todayISO } from "./clock.js";
+import { blankEntry, findRunning, isDayEmpty, normalizeDay } from "./model.js";
+import { createStore } from "./store.js";
+import { renderEntryCard } from "./ui/entry-card.js";
+import { renderBanner, renderDayHeader } from "./ui/day-header.js";
 import { openMenu } from "./ui/menu.js";
+import { renderPains } from "./ui/pains.js";
+import { backupFilename, csvFilename, parseBackupJSON, toBackupJSON, toCSV } from "./export.js";
 
+const store = createStore();
+const listEl = document.getElementById("list");
 const btnEl = document.getElementById("mainbtn");
+const headerEl = document.getElementById("header");
+const bannerEl = document.getElementById("banner");
+const painsEl = document.getElementById("pains");
 
-/** 目前未結束的段落，可能不在當前檢視的日期。 */
+let date = todayISO();
+let day = normalizeDay(null);
+let saveError = null;   // 寫入失敗時常駐，成功寫入才清除
+
+const header = renderDayHeader({
+  onPrev: () => load(shiftISO(date, -1)),
+  onNext: () => load(shiftISO(date, 1)),
+  onToday: () => load(todayISO()),
+  onPick: iso => load(iso),
+  onMenu: () => openMainMenu()
+});
+headerEl.append(header.el);
+
+store.on("saving", () => header.setStatus("儲存中…"));
+store.on("saved", () => {
+  header.setStatus("已儲存");
+  // 只有在所有 key 都寫成功時才收掉紅色警示。某一天寫失敗、另一天寫成功，
+  // 失敗那天的資料還是丟了，不能因為這次成功就假裝沒事。
+  if (store.failures().length === 0) saveError = null;
+  updateBanner();
+});
+store.on("error", () => {
+  saveError = "儲存失敗，資料可能沒有存進去。請立刻用「⋯」→「匯出備份」保住現有紀錄。";
+  header.setStatus("");
+  updateBanner();
+});
+
+// updateBanner() 的重入鎖。runningRef() 可能同步呼叫 store.setMeta/clearMeta
+// 去修補過期的 meta:running 索引；那些呼叫若寫入失敗，會同步 emit "error"，
+// 而 "error" 監聽器會設定 saveError 並「重入」呼叫 updateBanner()。
+// 見下方 updateBanner() 內的完整說明。
+let updatingBanner = false;
+
+/** 依優先級挑出唯一要顯示的橫幅。 */
+function updateBanner() {
+  // 這個鎖只讓最外層呼叫負責畫橫幅：runningRef() 內部觸發的 "error" 事件
+  // 會重入呼叫這個函式，若沒有鎖擋住，內層呼叫會再次呼叫 runningRef()，
+  // 一旦又寫入失敗就會無窮遞迴。有鎖之後，內層呼叫直接跳過、什麼都不畫，
+  // 由外層呼叫在 runningRef() 執行完之後接手。
+  if (updatingBanner) return;
+  updatingBanner = true;
+  try {
+    // 一定要先呼叫 runningRef()，之後才讀 saveError：runningRef() 可能
+    // 同步觸發 meta 寫入失敗，把 saveError 設成非 null。如果反過來先讀
+    // saveError 再呼叫 runningRef()，讀到的會是寫入失敗「之前」的舊值——
+    // 紅色警示會被內層的重入呼叫正確畫出來，但外層呼叫接著又用資訊橫幅
+    // 或空白把它蓋掉。不要把這兩行的順序換回去。
+    const ref = runningRef();
+    if (saveError) {
+      renderBanner(bannerEl, { kind: "error", text: saveError });
+      return;
+    }
+    if (ref && ref.date !== date) {
+      renderBanner(bannerEl, {
+        kind: "info",
+        text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
+        onClick: () => load(ref.date)
+      });
+      return;
+    }
+    renderBanner(bannerEl, null);
+  } finally {
+    updatingBanner = false;
+  }
+}
+
+function save() { store.saveDay(date, day); }
+
+function renderPainSection() {
+  painsEl.replaceChildren(renderPains(day.pains, {
+    onChange: next => { day.pains = next; save(); }
+  }));
+}
+
+function renderList() {
+  listEl.replaceChildren();
+  if (day.entries.length === 0) {
+    const hint = document.createElement("p");
+    hint.className = "empty-hint";
+    hint.textContent = "今天還沒有紀錄。";
+    listEl.append(hint);
+    return;
+  }
+  for (const entry of day.entries) {
+    listEl.append(renderEntryCard(entry, {
+      onPatch: patch => {
+        Object.assign(entry, patch);
+        if ("start" in patch || "end" in patch) syncRunningMeta();
+        save();
+        renderMainButton();
+      },
+      onDelete: () => {
+        day.entries = day.entries.filter(e => e.id !== entry.id);
+        save();
+        renderList();
+      }
+    }));
+  }
+}
+
+/**
+ * 讓 meta:running 索引跟得上「今天」的實際資料，但絕不覆蓋一個仍然有效、
+ * 指向別天未結束段落的索引——那是留給之後提醒用的，不能因為今天的編輯動作
+ * 就被清掉或改指到今天。runningRef() 會驗證索引是否仍然成立，這裡直接借用
+ * 它的結果做判斷，不再自己寫一套平行的驗證邏輯。
+ */
+function syncRunningMeta() {
+  const running = findRunning(day);
+  const ref = runningRef();
+  if (running) {
+    if (!ref || ref.date === date) {
+      store.setMeta("running", { date, entryId: running.id });
+    }
+    // 否則：ref 有效地指向別天仍在跑的段落，保留它，不要動。
+  } else if (ref && ref.date === date) {
+    store.clearMeta("running");
+  }
+}
+
+/**
+ * 目前未結束的段落，可能不在當前檢視的日期。
+ * 索引（meta:running）只是加速查找的捷徑；當它跟資料對不上時，
+ * 以「目前畫面上這天」的實際資料為準重建索引，而不是直接當作沒有東西在跑——
+ * 否則畫面上明明有一張卡片顯示「進行中」，按鈕卻會說「開始一段」。
+ */
 function runningRef() {
   const meta = store.getMeta("running");
-  if (!meta || !meta.date || !meta.entryId) return null;
-  const target = meta.date === date ? day : store.loadDay(meta.date);
-  const entry = target.entries.find(e => e.id === meta.entryId);
-  if (!entry || entry.end || !entry.start) {
-    store.clearMeta("running");     // 索引過期就清掉，以實際資料為準
-    return null;
+  if (meta && meta.date && meta.entryId) {
+    const target = meta.date === date ? day : store.loadDay(meta.date);
+    const entry = target.entries.find(e => e.id === meta.entryId);
+    if (entry && entry.start && !entry.end) return { ...meta, entry };
   }
-  return { ...meta, entry };
+  const running = findRunning(day);
+  if (running) {
+    store.setMeta("running", { date, entryId: running.id });
+    return { date, entryId: running.id, entry: running };
+  }
+  if (meta) store.clearMeta("running");   // 索引過期而且這天也沒有真的在跑，才清掉
+  return null;
 }
 
 function startEntry() {
   const entry = blankEntry({ start: nowHHMM() });
   day.entries.push(entry);
-  store.setMeta("running", { date, entryId: entry.id });
+  // 用同一套判斷邏輯決定索引該不該動：如果索引仍有效地指向別天未結束的
+  // 段落，這裡新開的今天段落不會去搶那個位置。
+  syncRunningMeta();
   save();
   renderList();
   renderMainButton();
@@ -1799,87 +2080,252 @@ function startEntry() {
   if (card) card.focus();
 }
 
-function stopEntry(ref) {
-  ref.entry.end = nowHHMM();
-  if (ref.date === date) {
-    save();
-  } else {
-    const other = store.loadDay(ref.date);
-    const target = other.entries.find(e => e.id === ref.entryId);
-    if (target) target.end = ref.entry.end;
-    store.saveDay(ref.date, other);
-    store.flush();
-  }
-  store.clearMeta("running");
+/** 按鈕只處理「目前畫面上這天」的段落，entry 必為 findRunning(day) 的結果。 */
+function stopEntry(entry) {
+  entry.end = nowHHMM();
+  save();
+  // 索引若指向的正是這筆剛結束的段落就一併清掉；若指向別天仍有效的段落則保留。
+  syncRunningMeta();
   renderList();
   renderMainButton();
 }
 
 function renderMainButton() {
-  const ref = runningRef();
+  const running = findRunning(day);
   const b = document.createElement("button");
   b.type = "button";
 
-  if (ref && ref.date === date) {
+  if (running) {
     b.className = "stop";
     b.textContent = "結束這段";
-    b.addEventListener("click", () => stopEntry(ref));
-  } else if (ref) {
-    b.textContent = "開始一段";
-    b.addEventListener("click", () => {
-      openMenu({
-        title: `${ref.date} 的「${ref.entry.task || "未命名"}」從 ${ref.entry.start} 開始，還沒有結束時間。`,
-        items: [
-          { label: `跳到 ${ref.date} 去補結束時間`, onSelect: () => load(ref.date) },
-          { label: "先不管它，直接開始新的一段", onSelect: startEntry }
-        ]
-      });
-    });
+    b.addEventListener("click", () => stopEntry(running));
   } else {
     b.textContent = "開始一段";
-    b.addEventListener("click", startEntry);
+    b.addEventListener("click", () => {
+      const ref = runningRef();
+      if (ref && ref.date !== date) {
+        openMenu({
+          title: `${ref.date} 的「${ref.entry.task || "未命名"}」從 ${ref.entry.start} 開始，還沒有結束時間。`,
+          items: [
+            { label: `跳到 ${ref.date} 去補結束時間`, onSelect: () => load(ref.date) },
+            { label: "先不管它，直接開始新的一段", onSelect: startEntry }
+          ]
+        });
+      } else {
+        startEntry();
+      }
+    });
   }
 
   btnEl.replaceChildren(b);
 }
-```
 
-同時修改 `renderList()` 內的 `onPatch`，讓手動改動時間也能同步 `meta:running`：
-
-```js
-onPatch: patch => {
-  Object.assign(entry, patch);
-  if ("start" in patch || "end" in patch) syncRunningMeta();
-  save();
-  renderMainButton();
-},
-```
-
-並新增：
-
-```js
-/** 以當天實際資料為準，重建 meta:running。 */
-function syncRunningMeta() {
-  const running = findRunning(day);
-  const meta = store.getMeta("running");
-  if (running) {
-    store.setMeta("running", { date, entryId: running.id });
-  } else if (meta && meta.date === date) {
-    store.clearMeta("running");
-  }
-}
-```
-
-`load()` 改為：
-
-```js
 function load(nextDate) {
   store.flush();
   date = nextDate;
   day = store.loadDay(date);
+  header.setDate(date);
   renderList();
+  renderPainSection();
   renderMainButton();
+  updateBanner();
 }
+
+function openMainMenu() {
+  openMenu({
+    items: [
+      { label: "沿用上一天的任務", onSelect: copyPrevDay },
+      { label: "匯出備份（JSON）", onSelect: exportBackup },
+      { label: "匯出表格（CSV）", onSelect: exportCsv },
+      { label: "從備份還原", onSelect: importBackup },
+      { label: "刪除這天", danger: true, onSelect: deleteToday }
+    ]
+  });
+}
+
+/** 往前找 14 天內最近一筆有紀錄的日期，只複製任務名稱。 */
+function copyPrevDay() {
+  const apply = () => {
+    let cursor = date;
+    for (let i = 0; i < 14; i++) {
+      cursor = shiftISO(cursor, -1);
+      const src = store.loadDay(cursor);
+      const tasks = src.entries.map(e => e.task).filter(t => t.trim());
+      if (tasks.length) {
+        day.entries = tasks.map(task => blankEntry({ task }));
+        // 新的 entries 都是全新的 id：如果今天原本有一段在跑，meta:running
+        // 指的 id 現在已經不存在於 day.entries 裡了。晚一點會自我修復
+        // （runningRef() 找不到就清掉），但其他每個會改動 entries 的地方
+        // 都是當下就重建索引，這裡沒理由不一樣。
+        syncRunningMeta();
+        save();
+        renderList();
+        renderMainButton();
+        header.setStatus(`已沿用 ${cursor}`);
+        return;
+      }
+    }
+    header.setStatus("前 14 天沒有可沿用的紀錄");
+  };
+
+  if (isDayEmpty(day)) { apply(); return; }
+  openMenu({
+    title: "這一天已經有內容，沿用上一天會覆蓋掉現在的任務清單。",
+    items: [{ label: "確定覆蓋", danger: true, onSelect: apply }]
+  });
+}
+
+/**
+ * 交出檔案。優先用 iOS 的分享面板（可存進「檔案」App 或 iCloud 雲碟），
+ * 不支援或分享失敗時退回一般下載。
+ *
+ * 回傳值刻意區分「怎麼交出去的」而不是單純的成功/失敗布林值：呼叫端
+ * （exportBackup）需要知道究竟是透過分享面板送出、還是退回瀏覽器下載，
+ * 才能決定該講哪一句話——分享成功才能講「已匯出」；退回下載時，blob URL
+ * 的錨點下載在 iOS 上不保證真的被使用者接住，講同一句話等於謊報備份成功。
+ *
+ *   { outcome: "shared" }     使用者透過分享面板送出，可信度最高
+ *   { outcome: "downloaded", shareFailed } 退回瀏覽器下載；shareFailed 為 true
+ *                             代表分享面板「嘗試過但失敗」（非使用者取消），
+ *                             呼叫端可藉此告知使用者分享沒有成功、只能用下載。
+ *   { outcome: "cancelled" }  使用者在分享面板自己按取消，什麼都沒發生
+ */
+async function deliverFile(filename, text, mime) {
+  const file = new File([text], filename, { type: mime });
+  let shareFailed = false;
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return { outcome: "shared" };
+    } catch (err) {
+      if (err && err.name === "AbortError") return { outcome: "cancelled" };   // 使用者自己取消
+      shareFailed = true;   // 分享面板本身出錯（非取消），退回下載但要如實告知
+    }
+  }
+  const url = URL.createObjectURL(new Blob([text], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { outcome: "downloaded", shareFailed };
+}
+
+function pickTextFile() {
+  return new Promise(resolve => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "application/json,.json";
+    input.addEventListener("change", async () => {
+      const f = input.files && input.files[0];
+      resolve(f ? await f.text() : null);
+    });
+    input.click();
+  });
+}
+
+async function exportBackup() {
+  store.flush();
+  const text = toBackupJSON(store.loadAllDays());
+  const result = await deliverFile(backupFilename(todayISO()), text, "application/json");
+  if (result.outcome === "cancelled") return;   // 使用者自己取消，不能宣稱已備份
+
+  // 不論是分享成功還是退回下載，檔案至少已經交出去過一次，
+  // 「距離上次匯出多久」這個提醒指標就該更新——否則桌面版（下載是
+  // 常態路徑）的使用者會被反覆催促匯出，儘管他其實一直都有在做。
+  store.setMeta("lastExport", Date.now());
+  if (result.outcome === "shared") {
+    header.setStatus("已匯出，建議存到 iCloud 雲碟");
+  } else if (result.shareFailed) {
+    // 分享面板「嘗試過但失敗」，不是使用者取消：如實告知分享沒有成功，
+    // 只退回了下載，而下載在 iOS 上不保證真的被存下來。
+    header.setStatus("分享失敗，已改用下載，請確認它真的存好了");
+  } else {
+    header.setStatus("已下載備份檔，請確認它真的存好了");
+  }
+  updateBanner();
+}
+
+async function exportCsv() {
+  store.flush();
+  const text = toCSV(store.loadAllDays());
+  await deliverFile(csvFilename(todayISO()), text, "text/csv");
+}
+
+/**
+ * 把還原結果（總天數、失敗的日期清單）轉成誠實的狀態文字：
+ * 全部成功、部分失敗（列出哪幾天）、全部失敗（絕不能說「還原完成」）。
+ * 失敗清單超過 5 天就只列前 5 天，後面用「等 N 天」收尾，避免狀態列被撐爆。
+ */
+function describeRestoreResult(count, failedDates) {
+  if (failedDates.length === 0) return `已還原 ${count} 天`;
+  if (failedDates.length === count) return "還原失敗，一天都沒寫進去";
+
+  const ok = count - failedDates.length;
+  const shown = failedDates.slice(0, 5);
+  const rest = failedDates.length - shown.length;
+  const list = rest > 0 ? `${shown.join("、")} 等 ${rest} 天` : shown.join("、");
+  return `已還原 ${ok} 天，但這幾天寫入失敗：${list}`;
+}
+
+async function importBackup() {
+  const text = await pickTextFile();
+  if (text === null) return;
+
+  const parsed = parseBackupJSON(text);
+  if (!parsed.ok) {
+    openMenu({ title: `匯入失敗：${parsed.error}`, items: [] });
+    return;
+  }
+
+  const count = Object.keys(parsed.days).length;
+  openMenu({
+    title: `這份備份有 ${count} 天的紀錄。還原會覆蓋掉現在裝置上同一天的資料，無法復原。`,
+    items: [{
+      label: "確定還原",
+      danger: true,
+      onSelect: () => {
+        // 逐天寫入、逐天 flush：任一天寫入失敗（例如儲存空間爆掉）不會中止
+        // 迴圈——後面幾天照樣嘗試——但也不能因此謊報「全部還原成功」，
+        // 所以記下哪些日期失敗，在最終狀態文字裡誠實反映結果、並讓使用者
+        // 知道具體是哪幾天沒救回來。真正的錯誤細節則交給既有的
+        // store "error" → saveError → 紅色橫幅那條路徑。
+        const failedDates = [];
+        for (const [d, dayData] of Object.entries(parsed.days)) {
+          store.saveDay(d, dayData);
+          const result = store.flush();
+          if (!result.ok) failedDates.push(d);
+        }
+        store.clearMeta("running");
+        load(date);
+        header.setStatus(describeRestoreResult(count, failedDates));
+      }
+    }]
+  });
+}
+
+function deleteToday() {
+  openMenu({
+    title: `刪除 ${date} 的全部紀錄，無法復原。`,
+    items: [{
+      label: "確定刪除",
+      danger: true,
+      onSelect: () => {
+        store.deleteDay(date);
+        const meta = store.getMeta("running");
+        if (meta && meta.date === date) store.clearMeta("running");
+        load(date);
+        header.setStatus("已刪除");
+      }
+    }]
+  });
+}
+
+// 離開頁面前把待寫入的資料落地，避免防抖期間關掉 App 就掉最後一筆。
+addEventListener("pagehide", () => store.flush());
+addEventListener("visibilitychange", () => { if (document.hidden) store.flush(); });
+
+load(date);
 ```
 
 - [ ] **Step 4: 在瀏覽器驗證主按鈕**
@@ -2084,15 +2530,28 @@ export function renderBanner(container, banner) {
 
 - [ ] **Step 3: 在 `js/main.js` 接上日期列與橫幅**
 
-新增 import 與狀態，並在檔案頂部區塊加入：
+把 `js/main.js` 改成以下完整內容。
+
+`updateBanner()` 的兩個細節不能簡化掉，否則會退回成真實存在過的缺陷：
+1. **先呼叫 `runningRef()`、後讀 `saveError`。** `runningRef()` 會同步寫 localStorage 修復索引，那次寫入若失敗會巢狀觸發錯誤處理器並設定 `saveError`。先讀就會拿到過期的值。
+2. **重入旗標。** 有了第 1 點，巢狀呼叫會再次進入 `runningRef()`，可能無限遞迴。旗標讓巢狀那次直接返回，由最外層負責繪製。
 
 ```js
+import { nowHHMM, shiftISO, todayISO } from "./clock.js";
+import { blankEntry, findRunning, normalizeDay } from "./model.js";
+import { createStore } from "./store.js";
+import { renderEntryCard } from "./ui/entry-card.js";
 import { renderBanner, renderDayHeader } from "./ui/day-header.js";
-import { shiftISO } from "./clock.js";
+import { openMenu } from "./ui/menu.js";
 
+const store = createStore();
+const listEl = document.getElementById("list");
+const btnEl = document.getElementById("mainbtn");
 const headerEl = document.getElementById("header");
 const bannerEl = document.getElementById("banner");
 
+let date = todayISO();
+let day = normalizeDay(null);
 let saveError = null;   // 寫入失敗時常駐，成功寫入才清除
 
 const header = renderDayHeader({
@@ -2105,35 +2564,182 @@ const header = renderDayHeader({
 headerEl.append(header.el);
 
 store.on("saving", () => header.setStatus("儲存中…"));
-store.on("saved", () => { saveError = null; header.setStatus("已儲存"); updateBanner(); });
+store.on("saved", () => {
+  header.setStatus("已儲存");
+  // 只有在所有 key 都寫成功時才收掉紅色警示。某一天寫失敗、另一天寫成功，
+  // 失敗那天的資料還是丟了，不能因為這次成功就假裝沒事。
+  if (store.failures().length === 0) saveError = null;
+  updateBanner();
+});
 store.on("error", () => {
   saveError = "儲存失敗，資料可能沒有存進去。請立刻用「⋯」→「匯出備份」保住現有紀錄。";
   header.setStatus("");
   updateBanner();
 });
 
+// updateBanner() 的重入鎖。runningRef() 可能同步呼叫 store.setMeta/clearMeta
+// 去修補過期的 meta:running 索引；那些呼叫若寫入失敗，會同步 emit "error"，
+// 而 "error" 監聽器會設定 saveError 並「重入」呼叫 updateBanner()。
+// 見下方 updateBanner() 內的完整說明。
+let updatingBanner = false;
+
 /** 依優先級挑出唯一要顯示的橫幅。 */
 function updateBanner() {
-  if (saveError) {
-    renderBanner(bannerEl, { kind: "error", text: saveError });
-    return;
+  // 這個鎖只讓最外層呼叫負責畫橫幅：runningRef() 內部觸發的 "error" 事件
+  // 會重入呼叫這個函式，若沒有鎖擋住，內層呼叫會再次呼叫 runningRef()，
+  // 一旦又寫入失敗就會無窮遞迴。有鎖之後，內層呼叫直接跳過、什麼都不畫，
+  // 由外層呼叫在 runningRef() 執行完之後接手。
+  if (updatingBanner) return;
+  updatingBanner = true;
+  try {
+    // 一定要先呼叫 runningRef()，之後才讀 saveError：runningRef() 可能
+    // 同步觸發 meta 寫入失敗，把 saveError 設成非 null。如果反過來先讀
+    // saveError 再呼叫 runningRef()，讀到的會是寫入失敗「之前」的舊值——
+    // 紅色警示會被內層的重入呼叫正確畫出來，但外層呼叫接著又用資訊橫幅
+    // 或空白把它蓋掉。不要把這兩行的順序換回去。
+    const ref = runningRef();
+    if (saveError) {
+      renderBanner(bannerEl, { kind: "error", text: saveError });
+      return;
+    }
+    if (ref && ref.date !== date) {
+      renderBanner(bannerEl, {
+        kind: "info",
+        text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
+        onClick: () => load(ref.date)
+      });
+      return;
+    }
+    renderBanner(bannerEl, null);
+  } finally {
+    updatingBanner = false;
   }
-  const ref = runningRef();
-  if (ref && ref.date !== date) {
-    renderBanner(bannerEl, {
-      kind: "info",
-      text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
-      onClick: () => load(ref.date)
-    });
-    return;
-  }
-  renderBanner(bannerEl, null);
 }
-```
 
-`load()` 改為：
+function openMainMenu() { openMenu({ items: [] }); }
 
-```js
+function save() { store.saveDay(date, day); }
+
+function renderList() {
+  listEl.replaceChildren();
+  if (day.entries.length === 0) {
+    const hint = document.createElement("p");
+    hint.className = "empty-hint";
+    hint.textContent = "今天還沒有紀錄。";
+    listEl.append(hint);
+    return;
+  }
+  for (const entry of day.entries) {
+    listEl.append(renderEntryCard(entry, {
+      onPatch: patch => {
+        Object.assign(entry, patch);
+        if ("start" in patch || "end" in patch) syncRunningMeta();
+        save();
+        renderMainButton();
+      },
+      onDelete: () => {
+        day.entries = day.entries.filter(e => e.id !== entry.id);
+        save();
+        renderList();
+      }
+    }));
+  }
+}
+
+/**
+ * 讓 meta:running 索引跟得上「今天」的實際資料，但絕不覆蓋一個仍然有效、
+ * 指向別天未結束段落的索引——那是留給之後提醒用的，不能因為今天的編輯動作
+ * 就被清掉或改指到今天。runningRef() 會驗證索引是否仍然成立，這裡直接借用
+ * 它的結果做判斷，不再自己寫一套平行的驗證邏輯。
+ */
+function syncRunningMeta() {
+  const running = findRunning(day);
+  const ref = runningRef();
+  if (running) {
+    if (!ref || ref.date === date) {
+      store.setMeta("running", { date, entryId: running.id });
+    }
+    // 否則：ref 有效地指向別天仍在跑的段落，保留它，不要動。
+  } else if (ref && ref.date === date) {
+    store.clearMeta("running");
+  }
+}
+
+/**
+ * 目前未結束的段落，可能不在當前檢視的日期。
+ * 索引（meta:running）只是加速查找的捷徑；當它跟資料對不上時，
+ * 以「目前畫面上這天」的實際資料為準重建索引，而不是直接當作沒有東西在跑——
+ * 否則畫面上明明有一張卡片顯示「進行中」，按鈕卻會說「開始一段」。
+ */
+function runningRef() {
+  const meta = store.getMeta("running");
+  if (meta && meta.date && meta.entryId) {
+    const target = meta.date === date ? day : store.loadDay(meta.date);
+    const entry = target.entries.find(e => e.id === meta.entryId);
+    if (entry && entry.start && !entry.end) return { ...meta, entry };
+  }
+  const running = findRunning(day);
+  if (running) {
+    store.setMeta("running", { date, entryId: running.id });
+    return { date, entryId: running.id, entry: running };
+  }
+  if (meta) store.clearMeta("running");   // 索引過期而且這天也沒有真的在跑，才清掉
+  return null;
+}
+
+function startEntry() {
+  const entry = blankEntry({ start: nowHHMM() });
+  day.entries.push(entry);
+  // 用同一套判斷邏輯決定索引該不該動：如果索引仍有效地指向別天未結束的
+  // 段落，這裡新開的今天段落不會去搶那個位置。
+  syncRunningMeta();
+  save();
+  renderList();
+  renderMainButton();
+  const card = listEl.querySelector(`[data-id="${entry.id}"] .task-input`);
+  if (card) card.focus();
+}
+
+/** 按鈕只處理「目前畫面上這天」的段落，entry 必為 findRunning(day) 的結果。 */
+function stopEntry(entry) {
+  entry.end = nowHHMM();
+  save();
+  // 索引若指向的正是這筆剛結束的段落就一併清掉；若指向別天仍有效的段落則保留。
+  syncRunningMeta();
+  renderList();
+  renderMainButton();
+}
+
+function renderMainButton() {
+  const running = findRunning(day);
+  const b = document.createElement("button");
+  b.type = "button";
+
+  if (running) {
+    b.className = "stop";
+    b.textContent = "結束這段";
+    b.addEventListener("click", () => stopEntry(running));
+  } else {
+    b.textContent = "開始一段";
+    b.addEventListener("click", () => {
+      const ref = runningRef();
+      if (ref && ref.date !== date) {
+        openMenu({
+          title: `${ref.date} 的「${ref.entry.task || "未命名"}」從 ${ref.entry.start} 開始，還沒有結束時間。`,
+          items: [
+            { label: `跳到 ${ref.date} 去補結束時間`, onSelect: () => load(ref.date) },
+            { label: "先不管它，直接開始新的一段", onSelect: startEntry }
+          ]
+        });
+      } else {
+        startEntry();
+      }
+    });
+  }
+
+  btnEl.replaceChildren(b);
+}
+
 function load(nextDate) {
   store.flush();
   date = nextDate;
@@ -2143,12 +2749,12 @@ function load(nextDate) {
   renderMainButton();
   updateBanner();
 }
-```
 
-暫時加入空的 `openMainMenu`（Task 9 補完）：
+// 離開頁面前把待寫入的資料落地，避免防抖期間關掉 App 就掉最後一筆。
+addEventListener("pagehide", () => store.flush());
+addEventListener("visibilitychange", () => { if (document.hidden) store.flush(); });
 
-```js
-function openMainMenu() { openMenu({ items: [] }); }
+load(date);
 ```
 
 - [ ] **Step 4: 在瀏覽器驗證日期列**
@@ -2182,6 +2788,8 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
 ---
 
 ### Task 9: 痛點區與「⋯」選單
+
+> **實作後註記：** 本 Task 的 `js/main.js` 片段已被 Task 8 步驟 3 的完整檔案列表取代——那份列表是實際出貨的版本，包含本 Task 的選單、匯出匯入與刪除邏輯，以及審查後的修正（刪除當天時丟棄同日待寫入資料、匯出狀態不誇大、還原逐日回報）。以下片段保留作為設計意圖的說明。
 
 **Files:**
 - Create: `js/ui/pains.js`
@@ -2464,7 +3072,7 @@ function deleteToday() {
 - [ ] **Step 7: 執行全部測試確認純函式層沒被改壞**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# fail 0`
@@ -2629,7 +3237,7 @@ Step 5 中傳給 `renderBanner` 的提醒橫幅補上這個欄位，完整寫法
 - [ ] **Step 8: 執行全部測試**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# fail 0`
@@ -2903,7 +3511,7 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
 - [ ] **Step 1: 執行全部測試**
 
 ```bash
-node --test test/
+node --test "test/**/*.test.js"
 ```
 
 Expected: `# fail 0`。記下總通過數填進 README。
@@ -2950,7 +3558,7 @@ Expected: `[]`（空陣列）。有任何數字就要回頭改 CSS。
 沒有任何相依套件，不需要 `npm install`。
 
 ```bash
-node --test test/            # 執行測試
+node --test "test/**/*.test.js"   # 執行測試
 python -m http.server 8080   # 本機預覽 http://localhost:8080/
 ```
 

@@ -1,0 +1,247 @@
+:root {
+  color-scheme: light only;
+  --ink: #1a1a1a;
+  --line: #d8d8d8;
+  --muted: #8a8a8a;
+  --bg: #f2f2f5;
+  --card: #ffffff;
+  --accent: #1a1a1a;
+  --danger: #c0261b;
+  --bar-h: 76px;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+/* 所有輸入元件字級一律 >=16px，低於此值 iOS 會在聚焦時自動放大畫面且不縮回。 */
+input, button, textarea, select { font: inherit; font-size: 16px; }
+
+#app {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 0 12px calc(var(--bar-h) + env(safe-area-inset-bottom) + 24px);
+}
+
+#list { display: block; }
+
+/* ---- 任務卡片 ---- */
+.card {
+  background: var(--card);
+  border-radius: 14px;
+  padding: 12px 14px 14px;
+  margin-bottom: 12px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.06);
+}
+.card.running { box-shadow: 0 0 0 2px var(--accent); }
+
+.card-timerow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.time-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: 6px 4px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.time-btn.empty { color: var(--muted); }
+.time-input {
+  width: 5.5em;
+  border: 0;
+  border-bottom: 2px solid var(--accent);
+  background: transparent;
+  padding: 6px 2px;
+  min-height: 44px;
+}
+.time-input.invalid { border-bottom-color: var(--danger); color: var(--danger); }
+.dur { margin-left: auto; font-size: 14px; }
+.running-tag { margin-left: auto; font-size: 14px; color: var(--accent); font-weight: 700; }
+.card-del {
+  border: 0; background: transparent; color: var(--muted);
+  font-size: 20px; line-height: 1; padding: 6px 8px; min-height: 44px; cursor: pointer;
+}
+
+.task-input, .note-input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  padding: 10px 2px;
+  min-height: 44px;
+}
+.task-input { font-weight: 600; }
+.note-input { border-bottom: 0; color: #444; }
+
+/* ---- 評分 ---- */
+.score-wrap { padding: 10px 0 2px; text-align: center; }
+.score-row { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.score-step {
+  border: 1px solid var(--line); background: #fff; border-radius: 999px;
+  width: 44px; height: 44px; cursor: pointer;
+}
+.score-value {
+  font-size: 40px; font-weight: 700; min-width: 2.6em;
+  border: 0; background: transparent; text-align: center;
+  padding: 0; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.score-value.unset { color: var(--muted); }
+.score-value.pos { color: #1c6b2f; }
+.score-value.neg { color: var(--danger); }
+
+/* 拒絕閃示：不能只靠文字顏色，負分數本身就是紅字，會蓋掉這個訊號。
+   改用背景色 + 外框光暈，不論控制項原本是什麼顏色都看得出來。 */
+.rejected {
+  background: #fdecea;
+  box-shadow: 0 0 0 2px var(--danger);
+  border-radius: 8px;
+}
+.score-input {
+  font-size: 40px; font-weight: 700; width: 3em; text-align: center;
+  border: 0; border-bottom: 2px solid var(--accent); background: transparent;
+}
+.score-input.invalid { border-bottom-color: var(--danger); color: var(--danger); }
+input[type=range].slider {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 44px; background: transparent; margin: 4px 0 0;
+}
+input[type=range].slider::-webkit-slider-runnable-track {
+  height: 4px; background: var(--line); border-radius: 2px;
+}
+input[type=range].slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 30px; height: 30px; border-radius: 50%;
+  background: var(--accent); margin-top: -13px;
+}
+.scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
+
+/* ---- 空狀態 ---- */
+.empty-hint { text-align: center; color: var(--muted); padding: 48px 20px; line-height: 1.9; }
+
+/* ---- 底部主按鈕 ---- */
+#mainbtn {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--bg) 70%, rgba(242,242,245,0));
+}
+#mainbtn button {
+  display: block;
+  width: 100%;
+  max-width: 616px;
+  margin: 0 auto;
+  min-height: 56px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent);
+  color: #fff;
+  -webkit-text-fill-color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#mainbtn button:active { opacity: .8; }
+#mainbtn button.stop { background: var(--danger); }
+
+/* ---- 動作面板 ---- */
+.sheet-back {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(0,0,0,.35);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.sheet {
+  width: 100%; max-width: 640px;
+  background: #fff;
+  border-radius: 16px 16px 0 0;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+}
+.sheet-title { color: var(--muted); font-size: 14px; padding: 12px 14px; line-height: 1.6; }
+.sheet-item {
+  display: block; width: 100%;
+  border: 0; background: transparent;
+  text-align: left; padding: 16px 14px; min-height: 56px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.sheet-item.danger { color: var(--danger); }
+.sheet-item.cancel { color: var(--muted); text-align: center; font-weight: 600; }
+
+/* ---- 日期列 ---- */
+.dayhead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: calc(8px + env(safe-area-inset-top)) 0 8px;
+}
+.icon-btn {
+  border: 0; background: transparent; color: var(--ink);
+  font-size: 24px; line-height: 1;
+  width: 44px; min-height: 44px; cursor: pointer;
+}
+.menu-btn { margin-left: 0; }
+.text-btn {
+  border: 1px solid var(--line); background: #fff;
+  border-radius: 999px; padding: 0 12px; min-height: 36px; cursor: pointer;
+}
+.date-wrap { position: relative; }
+.date-btn {
+  border: 0; background: transparent; color: var(--ink);
+  font-size: 20px; font-weight: 700; padding: 6px 4px; min-height: 44px; cursor: pointer;
+}
+.date-picker {
+  position: absolute; left: 0; bottom: 0;
+  width: 1px; height: 1px; opacity: 0; pointer-events: none;
+}
+.save-status { margin-left: auto; font-size: 13px; color: var(--muted); }
+
+/* ---- 橫幅 ---- */
+.banner {
+  display: flex; align-items: center; gap: 8px;
+  border-radius: 10px; padding: 10px 12px; margin-bottom: 10px;
+  font-size: 14px; line-height: 1.5;
+}
+.banner.clickable { cursor: pointer; }
+.banner-text { flex: 1; }
+.banner-error { background: #fdecea; color: var(--danger); font-weight: 600; }
+.banner-info  { background: #e8f0fe; color: #14417d; }
+.banner-nudge { background: #fff4e0; color: #7a4b00; }
+.banner-close {
+  border: 0; background: transparent; color: inherit;
+  font-size: 18px; line-height: 1; padding: 4px 6px; min-height: 44px; cursor: pointer;
+}
+
+/* ---- 痛點與需求 ---- */
+.pains {
+  background: var(--card);
+  border-radius: 14px;
+  padding: 4px 14px;
+  margin-bottom: 12px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.06);
+}
+.pains summary {
+  cursor: pointer; padding: 14px 0; font-weight: 600; min-height: 44px;
+}
+.pain-box { padding-bottom: 8px; }
+.pain-row { display: flex; align-items: center; gap: 8px; }
+.pain-row span { color: var(--muted); width: 20px; }
+.pain-row input {
+  flex: 1; min-width: 0;
+  border: 0; border-bottom: 1px dotted var(--line);
+  background: transparent; padding: 10px 2px; min-height: 44px;
+}
+.pain-add {
+  border: 0; background: transparent; color: var(--muted);
+  padding: 12px 0; min-height: 44px; cursor: pointer;
+}

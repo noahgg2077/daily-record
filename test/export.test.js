@@ -124,3 +124,46 @@ test("檔名帶日期", () => {
   assert.equal(backupFilename("2026-08-03"), "每日紀錄備份_2026-08-03.json");
   assert.equal(csvFilename("2026-08-03"), "每日紀錄_2026-08-03.csv");
 });
+
+test("CSV 對以 =、+、-、@ 開頭的任務與說明加上單引號", () => {
+  const d = blankDay();
+  d.entries.push(blankEntry({ start: "09:00", end: "09:10", task: "=SUM(A1:A9)", note: "一般說明" }));
+  d.entries.push(blankEntry({ start: "09:10", end: "09:20", task: "+1 人力", note: "一般說明" }));
+  d.entries.push(blankEntry({ start: "09:20", end: "09:30", task: "-3 小時", note: "一般說明" }));
+  d.entries.push(blankEntry({ start: "09:30", end: "09:40", task: "@提及某人", note: "一般說明" }));
+  d.entries.push(blankEntry({ start: "09:40", end: "09:50", task: "正常任務", note: "=cmd" }));
+  const rows = toCSV({ "2026-08-03": d }).split("\r\n");
+  assert.ok(rows[1].includes('"\'=SUM(A1:A9)"'), "任務以 = 開頭要加單引號");
+  assert.ok(rows[2].includes('"\'+1 人力"'), "任務以 + 開頭要加單引號");
+  assert.ok(rows[3].includes('"\'-3 小時"'), "任務以 - 開頭要加單引號");
+  assert.ok(rows[4].includes('"\'@提及某人"'), "任務以 @ 開頭要加單引號");
+  assert.ok(rows[5].includes('"\'=cmd"'), "說明以 = 開頭要加單引號");
+});
+
+test("CSV 的痛點文字同樣會被加上單引號", () => {
+  const d = blankDay();
+  d.pains = ["=HYPERLINK(\"http://evil\")", "", ""];
+  const rows = toCSV({ "2026-08-03": d }).split("\r\n");
+  assert.equal(rows[1], '"2026-08-03","","","","【痛點與需求】","","\'=HYPERLINK(""http://evil"")"');
+});
+
+test("CSV 的負分不會被加上單引號", () => {
+  const d = blankDay();
+  d.entries.push(blankEntry({ start: "09:00", end: "09:30", task: "任務", score: -10, note: "" }));
+  const rows = toCSV({ "2026-08-03": d }).split("\r\n");
+  assert.equal(rows[1], '"2026-08-03","09:00","09:30","30","任務","-10",""');
+});
+
+test("CSV 的日期與時間欄位不受影響", () => {
+  const d = blankDay();
+  d.entries.push(blankEntry({ start: "09:00", end: "09:30", task: "正常任務", score: 5, note: "正常說明" }));
+  const rows = toCSV({ "2026-08-03": d }).split("\r\n");
+  assert.equal(rows[1], '"2026-08-03","09:00","09:30","30","正常任務","5","正常說明"');
+});
+
+test("匯入拒絕 days 是陣列的備份檔", () => {
+  const r = parseBackupJSON(JSON.stringify({ app: BACKUP_APP, v: BACKUP_VERSION, days: [] }));
+  assert.equal(r.ok, false);
+  assert.equal(r.days, undefined);
+  assert.match(r.error, /備份檔裡沒有任何日期資料/);
+});

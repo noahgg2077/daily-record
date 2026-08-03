@@ -23,3 +23,11 @@ Task 5: complete (commits 8f2a967..8f214ae + BOM literal cleanup, review clean a
   - Minor 留給最終審查：toBackupJSON 不做 normalizeDay 而 toCSV 有（兩條匯出路徑對同一輸入行為不一致）；
     日期 key 只驗格式不驗日曆有效性（"2026-13-45" 會通過）；版本缺漏時錯誤訊息顯示 undefined
 純函式層完成：clock / model / store / export，72 個測試全過
+Task 6: complete (commits 19e0724..38c5f07, review clean after 2 fix rounds)
+  - 修正一：分數行內編輯器對無效輸入無聲丟棄；時間編輯器 blur 後把使用者困在紅色輸入框且無取消路徑；
+    分數輸入用 inputMode=numeric 導致 iOS 打不出負號
+  - 修正二：rejected 閃示的計時器沒有帳本（正確存檔後仍顯示紅色）；.rejected 與 .neg 同色，
+    負分被拒絕時完全看不出來。改用 WeakMap 管計時器 + 背景色與外框環取代文字色
+  - 控制端量測：390px 與 320px 皆無水平溢出、無 <16px 控制項、無 <44px 觸控目標
+  - 環境限制：Browser 面板無法合成畫面，全程無法截圖，UI 驗證靠 DOM 事件與計算樣式
+  - Minor 留給最終審查：.rejected 是無範圍的類別選擇器

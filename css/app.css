@@ -129,3 +129,51 @@ input[type=range].slider::-webkit-slider-thumb {
 
 /* ---- 空狀態 ---- */
 .empty-hint { text-align: center; color: var(--muted); padding: 48px 20px; line-height: 1.9; }
+
+/* ---- 底部主按鈕 ---- */
+#mainbtn {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--bg) 70%, rgba(242,242,245,0));
+}
+#mainbtn button {
+  display: block;
+  width: 100%;
+  max-width: 616px;
+  margin: 0 auto;
+  min-height: 56px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent);
+  color: #fff;
+  -webkit-text-fill-color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#mainbtn button:active { opacity: .8; }
+#mainbtn button.stop { background: var(--danger); }
+
+/* ---- 動作面板 ---- */
+.sheet-back {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(0,0,0,.35);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.sheet {
+  width: 100%; max-width: 640px;
+  background: #fff;
+  border-radius: 16px 16px 0 0;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+}
+.sheet-title { color: var(--muted); font-size: 14px; padding: 12px 14px; line-height: 1.6; }
+.sheet-item {
+  display: block; width: 100%;
+  border: 0; background: transparent;
+  text-align: left; padding: 16px 14px; min-height: 56px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.sheet-item.danger { color: var(--danger); }
+.sheet-item.cancel { color: var(--muted); text-align: center; font-weight: 600; }

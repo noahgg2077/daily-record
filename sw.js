@@ -1,10 +1,12 @@
 /*
  * ============================================================
- * 改版流程：修改任何被快取的檔案後，把下面 CACHE_NAME 的版本號 +1。
+ * 改版流程：修改任何被快取的檔案後，把下面 CACHE_VERSION 的版本號 +1。
  * 沒有遞增的話，使用者會一直拿到舊版，而且完全不會知道。
  * ============================================================
  */
-const CACHE_NAME = "daily-record-v1";
+const CACHE_PREFIX = "daily-record-";
+const CACHE_VERSION = "v1";
+const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 const ASSETS = [
   "./",
@@ -33,7 +35,9 @@ self.addEventListener("install", event => {
 self.addEventListener("activate", event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(keys => Promise.all(
+        keys.filter(k => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map(k => caches.delete(k))
+      ))
       .then(() => self.clients.claim())
   );
 });
@@ -51,7 +55,10 @@ self.addEventListener("fetch", event => {
         }).catch(() => {});
         return hit;
       }
-      return fetch(req).catch(() => caches.match("./index.html"));
+      return fetch(req).catch(() => {
+        if (req.mode === "navigate") return caches.match("./index.html");
+        return Promise.reject(new Error("network fetch failed and no cache entry"));
+      });
     })
   );
 });

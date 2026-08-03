@@ -38,22 +38,43 @@ store.on("error", () => {
   updateBanner();
 });
 
+// updateBanner() 的重入鎖。runningRef() 可能同步呼叫 store.setMeta/clearMeta
+// 去修補過期的 meta:running 索引；那些呼叫若寫入失敗，會同步 emit "error"，
+// 而 "error" 監聽器會設定 saveError 並「重入」呼叫 updateBanner()。
+// 見下方 updateBanner() 內的完整說明。
+let updatingBanner = false;
+
 /** 依優先級挑出唯一要顯示的橫幅。 */
 function updateBanner() {
-  if (saveError) {
-    renderBanner(bannerEl, { kind: "error", text: saveError });
-    return;
+  // 這個鎖只讓最外層呼叫負責畫橫幅：runningRef() 內部觸發的 "error" 事件
+  // 會重入呼叫這個函式，若沒有鎖擋住，內層呼叫會再次呼叫 runningRef()，
+  // 一旦又寫入失敗就會無窮遞迴。有鎖之後，內層呼叫直接跳過、什麼都不畫，
+  // 由外層呼叫在 runningRef() 執行完之後接手。
+  if (updatingBanner) return;
+  updatingBanner = true;
+  try {
+    // 一定要先呼叫 runningRef()，之後才讀 saveError：runningRef() 可能
+    // 同步觸發 meta 寫入失敗，把 saveError 設成非 null。如果反過來先讀
+    // saveError 再呼叫 runningRef()，讀到的會是寫入失敗「之前」的舊值——
+    // 紅色警示會被內層的重入呼叫正確畫出來，但外層呼叫接著又用資訊橫幅
+    // 或空白把它蓋掉。不要把這兩行的順序換回去。
+    const ref = runningRef();
+    if (saveError) {
+      renderBanner(bannerEl, { kind: "error", text: saveError });
+      return;
+    }
+    if (ref && ref.date !== date) {
+      renderBanner(bannerEl, {
+        kind: "info",
+        text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
+        onClick: () => load(ref.date)
+      });
+      return;
+    }
+    renderBanner(bannerEl, null);
+  } finally {
+    updatingBanner = false;
   }
-  const ref = runningRef();
-  if (ref && ref.date !== date) {
-    renderBanner(bannerEl, {
-      kind: "info",
-      text: `${ref.date} 有一段從 ${ref.entry.start} 開始還沒結束，點這裡去補。`,
-      onClick: () => load(ref.date)
-    });
-    return;
-  }
-  renderBanner(bannerEl, null);
 }
 
 function openMainMenu() { openMenu({ items: [] }); }

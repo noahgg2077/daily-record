@@ -428,3 +428,19 @@ addEventListener("pagehide", () => store.flush());
 addEventListener("visibilitychange", () => { if (document.hidden) store.flush(); });
 
 load(date);
+
+// 註冊 Service Worker 讓 App 可離線開啟。註冊失敗（或環境不支援）只影響
+// 離線能力，App 本身照常運作，不彈訊息打擾使用者。
+if ("serviceWorker" in navigator) {
+  addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {
+      // 註冊失敗只影響離線能力，App 本身照常運作，不打擾使用者。
+    });
+  });
+}
+
+// 盡量請求持久化儲存，避免瀏覽器在空間不足時清掉這支 App 的資料。
+// Safari 支援不完整，失敗（或不支援）不影響任何功能，沒有東西依賴其結果。
+if (navigator.storage && navigator.storage.persist) {
+  navigator.storage.persist().catch(() => {});
+}

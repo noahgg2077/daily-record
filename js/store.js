@@ -16,19 +16,23 @@ export function createStore({
   const listeners = { saving: [], saved: [], error: [] };
   let timer = null;
   let pending = null;
-  let lastError = null;
+  // key（例如 "day:2026-08-03"、"meta:running"、"corrupt:day:2026-08-03"）
+  // → 該 key 最近一次寫入失敗的 Error。只有對「同一個 key」的成功寫入
+  // 才能清掉它自己的紀錄；任何其他 key 的成功都不能把它洗掉。
+  const failedKeys = new Map();
 
   const emit = (evt, payload) => { for (const fn of listeners[evt]) fn(payload); };
 
   function writeNow(date, day) {
     day.updatedAt = now();
+    const key = DAY_PREFIX + date;
     try {
-      storage.setItem(DAY_PREFIX + date, JSON.stringify(day));
-      lastError = null;
+      storage.setItem(key, JSON.stringify(day));
+      failedKeys.delete(key);
       emit("saved", date);
       return { ok: true };
     } catch (error) {
-      lastError = error;
+      failedKeys.set(key, error);
       emit("error", error);
       return { ok: false, error };
     }
@@ -51,11 +55,12 @@ export function createStore({
       } catch {
         // 壞掉的資料另存一份，不覆寫原始 key，至少留下救回來的可能。
         // 這份備份寫入失敗一樣要通報，不能靜默吞掉——它是唯一保留壞資料的機會。
+        const corruptKey = CORRUPT_PREFIX + key;
         try {
-          storage.setItem(CORRUPT_PREFIX + key, raw);
-          lastError = null;
+          storage.setItem(corruptKey, raw);
+          failedKeys.delete(corruptKey);
         } catch (error) {
-          lastError = error;
+          failedKeys.set(corruptKey, error);
           emit("error", error);
         }
         return normalizeDay(null);
@@ -88,7 +93,8 @@ export function createStore({
 
     flush() {
       if (!timer) {
-        return lastError ? { ok: false, error: lastError } : { ok: true };
+        if (failedKeys.size === 0) return { ok: true };
+        return { ok: false, error: failedKeys.values().next().value };
       }
       clearTimeout(timer);
       timer = null;
@@ -112,7 +118,11 @@ export function createStore({
       return out;
     },
 
-    deleteDay(date) { storage.removeItem(DAY_PREFIX + date); },
+    deleteDay(date) {
+      storage.removeItem(DAY_PREFIX + date);
+      // 這天不再需要寫入了，之前的失敗紀錄（如果有）就此解除。
+      failedKeys.delete(DAY_PREFIX + date);
+    },
 
     getMeta(name) {
       const raw = storage.getItem(META_PREFIX + name);
@@ -121,17 +131,22 @@ export function createStore({
     },
 
     setMeta(name, value) {
+      const key = META_PREFIX + name;
       try {
-        storage.setItem(META_PREFIX + name, JSON.stringify(value));
-        lastError = null;
+        storage.setItem(key, JSON.stringify(value));
+        failedKeys.delete(key);
         return { ok: true };
       } catch (error) {
-        lastError = error;
+        failedKeys.set(key, error);
         emit("error", error);
         return { ok: false, error };
       }
     },
 
-    clearMeta(name) { storage.removeItem(META_PREFIX + name); }
+    clearMeta(name) { storage.removeItem(META_PREFIX + name); },
+
+    failures() {
+      return [...failedKeys.keys()].sort();
+    }
   };
 }

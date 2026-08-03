@@ -213,3 +213,91 @@ test("on 對未知事件名稱拋出明確錯誤", () => {
     e => e instanceof Error && !(e instanceof TypeError) && /typo/.test(e.message)
   );
 });
+
+test("某一天寫入失敗後，另一天寫入成功不會把失敗記錄洗掉", async () => {
+  const storage = new MemoryStorage();
+  const store = createStore({ storage, delay: 20 });
+
+  store.saveDay("2026-08-03", dayWith("A"));
+  storage.failOnSet = true;
+  // 換日期觸發跨日同步寫入：這會嘗試落地 2026-08-03，但此時 storage 會失敗。
+  store.saveDay("2026-08-02", dayWith("B"));
+  storage.failOnSet = false;
+  // 讓 2026-08-02 的 debounce 寫入正常成功。
+  await wait(40);
+
+  const result = store.flush();
+  assert.equal(result.ok, false, "2026-08-03 從未真正寫入成功，flush 不該回報成功");
+  assert.deepEqual(store.failures(), ["day:2026-08-03"]);
+  assert.equal(storage.getItem("day:2026-08-03"), null, "失敗的那天真的沒有寫入 storage");
+  assert.equal(store.loadDay("2026-08-02").entries[0].task, "B", "另一天仍然正常寫入成功");
+});
+
+test("setMeta 成功不會把先前的日寫入失敗洗掉", () => {
+  const storage = new MemoryStorage();
+  const store = createStore({ storage, delay: 20 });
+
+  storage.failOnSet = true;
+  store.saveDay("2026-08-03", dayWith("x"));
+  const dayResult = store.flush();
+  assert.equal(dayResult.ok, false);
+
+  storage.failOnSet = false;
+  const metaResult = store.setMeta("running", { date: "2026-08-02" });
+  assert.deepEqual(metaResult, { ok: true });
+
+  const result = store.flush();
+  assert.equal(result.ok, false, "先前那天的寫入失敗不該被無關的 setMeta 成功洗掉");
+  assert.deepEqual(store.failures(), ["day:2026-08-03"]);
+});
+
+test("同一個 key 重新寫入成功後，失敗記錄會被清掉", () => {
+  const storage = new MemoryStorage();
+  const store = createStore({ storage, delay: 20 });
+
+  storage.failOnSet = true;
+  store.saveDay("2026-08-03", dayWith("x"));
+  const failResult = store.flush();
+  assert.equal(failResult.ok, false);
+
+  storage.failOnSet = false;
+  store.saveDay("2026-08-03", dayWith("y"));
+  const okResult = store.flush();
+
+  assert.deepEqual(okResult, { ok: true });
+  assert.deepEqual(store.failures(), []);
+});
+
+test("deleteDay 會清掉該日的失敗記錄", () => {
+  const storage = new MemoryStorage();
+  const store = createStore({ storage, delay: 20 });
+
+  storage.failOnSet = true;
+  store.saveDay("2026-08-03", dayWith("x"));
+  store.flush();
+  assert.deepEqual(store.failures(), ["day:2026-08-03"]);
+
+  store.deleteDay("2026-08-03");
+  assert.deepEqual(store.failures(), []);
+  assert.deepEqual(store.flush(), { ok: true });
+});
+
+test("failures() 在一切正常時是空陣列", () => {
+  const store = createStore({ storage: new MemoryStorage() });
+  assert.deepEqual(store.failures(), []);
+  store.saveDay("2026-08-03", dayWith("x"));
+  store.flush();
+  store.setMeta("running", { date: "2026-08-03" });
+  assert.deepEqual(store.failures(), []);
+});
+
+test("corrupt 備份寫入失敗會被記在 failures() 裡，且用的是 corrupt: 前綴的 key", () => {
+  const storage = new MemoryStorage();
+  storage.setItem("day:2026-08-03", "{這不是 JSON");
+  const store = createStore({ storage });
+  storage.failOnSet = true;
+
+  store.loadDay("2026-08-03");
+
+  assert.deepEqual(store.failures(), ["corrupt:day:2026-08-03"]);
+});

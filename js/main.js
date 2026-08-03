@@ -1,15 +1,18 @@
 import { nowHHMM, shiftISO, todayISO } from "./clock.js";
-import { blankEntry, findRunning, normalizeDay } from "./model.js";
+import { blankEntry, findRunning, isDayEmpty, normalizeDay } from "./model.js";
 import { createStore } from "./store.js";
 import { renderEntryCard } from "./ui/entry-card.js";
 import { renderBanner, renderDayHeader } from "./ui/day-header.js";
 import { openMenu } from "./ui/menu.js";
+import { renderPains } from "./ui/pains.js";
+import { backupFilename, csvFilename, parseBackupJSON, toBackupJSON, toCSV } from "./export.js";
 
 const store = createStore();
 const listEl = document.getElementById("list");
 const btnEl = document.getElementById("mainbtn");
 const headerEl = document.getElementById("header");
 const bannerEl = document.getElementById("banner");
+const painsEl = document.getElementById("pains");
 
 let date = todayISO();
 let day = normalizeDay(null);
@@ -20,7 +23,7 @@ const header = renderDayHeader({
   onNext: () => load(shiftISO(date, 1)),
   onToday: () => load(todayISO()),
   onPick: iso => load(iso),
-  onMenu: () => openMainMenu()      // Task 9 實作，此時先留空函式
+  onMenu: () => openMainMenu()
 });
 headerEl.append(header.el);
 
@@ -77,9 +80,13 @@ function updateBanner() {
   }
 }
 
-function openMainMenu() { openMenu({ items: [] }); }
-
 function save() { store.saveDay(date, day); }
+
+function renderPainSection() {
+  painsEl.replaceChildren(renderPains(day.pains, {
+    onChange: next => { day.pains = next; save(); }
+  }));
+}
 
 function renderList() {
   listEl.replaceChildren();
@@ -207,8 +214,155 @@ function load(nextDate) {
   day = store.loadDay(date);
   header.setDate(date);
   renderList();
+  renderPainSection();
   renderMainButton();
   updateBanner();
+}
+
+function openMainMenu() {
+  openMenu({
+    items: [
+      { label: "沿用上一天的任務", onSelect: copyPrevDay },
+      { label: "匯出備份（JSON）", onSelect: exportBackup },
+      { label: "匯出表格（CSV）", onSelect: exportCsv },
+      { label: "從備份還原", onSelect: importBackup },
+      { label: "刪除這天", danger: true, onSelect: deleteToday }
+    ]
+  });
+}
+
+/** 往前找 14 天內最近一筆有紀錄的日期，只複製任務名稱。 */
+function copyPrevDay() {
+  const apply = () => {
+    let cursor = date;
+    for (let i = 0; i < 14; i++) {
+      cursor = shiftISO(cursor, -1);
+      const src = store.loadDay(cursor);
+      const tasks = src.entries.map(e => e.task).filter(t => t.trim());
+      if (tasks.length) {
+        day.entries = tasks.map(task => blankEntry({ task }));
+        save();
+        renderList();
+        renderMainButton();
+        header.setStatus(`已沿用 ${cursor}`);
+        return;
+      }
+    }
+    header.setStatus("前 14 天沒有可沿用的紀錄");
+  };
+
+  if (isDayEmpty(day)) { apply(); return; }
+  openMenu({
+    title: "這一天已經有內容，沿用上一天會覆蓋掉現在的任務清單。",
+    items: [{ label: "確定覆蓋", danger: true, onSelect: apply }]
+  });
+}
+
+/**
+ * 交出檔案。優先用 iOS 的分享面板（可存進「檔案」App 或 iCloud 雲碟），
+ * 不支援時退回一般下載。
+ */
+async function deliverFile(filename, text, mime) {
+  const file = new File([text], filename, { type: mime });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return true;
+    } catch (err) {
+      if (err && err.name === "AbortError") return false;   // 使用者自己取消
+    }
+  }
+  const url = URL.createObjectURL(new Blob([text], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+function pickTextFile() {
+  return new Promise(resolve => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "application/json,.json";
+    input.addEventListener("change", async () => {
+      const f = input.files && input.files[0];
+      resolve(f ? await f.text() : null);
+    });
+    input.click();
+  });
+}
+
+async function exportBackup() {
+  store.flush();
+  const text = toBackupJSON(store.loadAllDays());
+  const ok = await deliverFile(backupFilename(todayISO()), text, "application/json");
+  if (ok) {
+    store.setMeta("lastExport", Date.now());
+    header.setStatus("已匯出，建議存到 iCloud 雲碟");
+    updateBanner();
+  }
+}
+
+async function exportCsv() {
+  store.flush();
+  const text = toCSV(store.loadAllDays());
+  await deliverFile(csvFilename(todayISO()), text, "text/csv");
+}
+
+async function importBackup() {
+  const text = await pickTextFile();
+  if (text === null) return;
+
+  const parsed = parseBackupJSON(text);
+  if (!parsed.ok) {
+    openMenu({ title: `匯入失敗：${parsed.error}`, items: [] });
+    return;
+  }
+
+  const count = Object.keys(parsed.days).length;
+  openMenu({
+    title: `這份備份有 ${count} 天的紀錄。還原會覆蓋掉現在裝置上同一天的資料，無法復原。`,
+    items: [{
+      label: "確定還原",
+      danger: true,
+      onSelect: () => {
+        // 逐天寫入、逐天 flush：任一天寫入失敗（例如儲存空間爆掉）不會中止
+        // 迴圈——後面幾天照樣嘗試——但也不能因此謊報「全部還原成功」，
+        // 所以另外計數失敗天數，在最終狀態文字裡誠實反映結果。真正的錯誤
+        // 細節則交給既有的 store "error" → saveError → 紅色橫幅那條路徑。
+        let failed = 0;
+        for (const [d, dayData] of Object.entries(parsed.days)) {
+          store.saveDay(d, dayData);
+          const result = store.flush();
+          if (!result.ok) failed++;
+        }
+        store.clearMeta("running");
+        load(date);
+        header.setStatus(failed === 0
+          ? `已還原 ${count} 天`
+          : `還原完成，但有 ${failed} 天寫入失敗，請看上方警示`);
+      }
+    }]
+  });
+}
+
+function deleteToday() {
+  openMenu({
+    title: `刪除 ${date} 的全部紀錄，無法復原。`,
+    items: [{
+      label: "確定刪除",
+      danger: true,
+      onSelect: () => {
+        store.deleteDay(date);
+        const meta = store.getMeta("running");
+        if (meta && meta.date === date) store.clearMeta("running");
+        load(date);
+        header.setStatus("已刪除");
+      }
+    }]
+  });
 }
 
 // 離開頁面前把待寫入的資料落地，避免防抖期間關掉 App 就掉最後一筆。

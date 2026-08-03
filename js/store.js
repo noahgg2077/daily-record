@@ -16,6 +16,7 @@ export function createStore({
   const listeners = { saving: [], saved: [], error: [] };
   let timer = null;
   let pending = null;
+  let lastError = null;
 
   const emit = (evt, payload) => { for (const fn of listeners[evt]) fn(payload); };
 
@@ -23,16 +24,23 @@ export function createStore({
     day.updatedAt = now();
     try {
       storage.setItem(DAY_PREFIX + date, JSON.stringify(day));
+      lastError = null;
       emit("saved", date);
       return { ok: true };
     } catch (error) {
+      lastError = error;
       emit("error", error);
       return { ok: false, error };
     }
   }
 
   return {
-    on(evt, fn) { listeners[evt].push(fn); },
+    on(evt, fn) {
+      if (!listeners[evt]) {
+        throw new Error(`未知的事件名稱 "${evt}"，合法值為 saving、saved、error`);
+      }
+      listeners[evt].push(fn);
+    },
 
     loadDay(date) {
       const key = DAY_PREFIX + date;
@@ -42,12 +50,31 @@ export function createStore({
         return normalizeDay(JSON.parse(raw));
       } catch {
         // 壞掉的資料另存一份，不覆寫原始 key，至少留下救回來的可能。
-        try { storage.setItem(CORRUPT_PREFIX + key, raw); } catch { /* 存不下就算了 */ }
+        // 這份備份寫入失敗一樣要通報，不能靜默吞掉——它是唯一保留壞資料的機會。
+        try {
+          storage.setItem(CORRUPT_PREFIX + key, raw);
+          lastError = null;
+        } catch (error) {
+          lastError = error;
+          emit("error", error);
+        }
         return normalizeDay(null);
       }
     },
 
+    // saveDay 存的是傳入物件的「活參照」，不是快照：呼叫端在多次按鍵之間
+    // 持續修改同一個記憶體中的 day 物件，計時器觸發時寫入的就是那個物件
+    // 當下的內容（last-write-wins）。這是刻意設計，不要改成存快照。
     saveDay(date, day) {
+      if (pending && pending.date !== date) {
+        // 換日期了：先把上一個日期待寫入的資料同步落地，
+        // 不能讓它被新日期的排程直接覆蓋、憑空消失。
+        const p = pending;
+        pending = null;
+        clearTimeout(timer);
+        timer = null;
+        writeNow(p.date, p.day);
+      }
       pending = { date, day };
       emit("saving");
       clearTimeout(timer);
@@ -60,7 +87,9 @@ export function createStore({
     },
 
     flush() {
-      if (!timer) return { ok: true };
+      if (!timer) {
+        return lastError ? { ok: false, error: lastError } : { ok: true };
+      }
       clearTimeout(timer);
       timer = null;
       const p = pending;
@@ -94,8 +123,12 @@ export function createStore({
     setMeta(name, value) {
       try {
         storage.setItem(META_PREFIX + name, JSON.stringify(value));
+        lastError = null;
+        return { ok: true };
       } catch (error) {
+        lastError = error;
         emit("error", error);
+        return { ok: false, error };
       }
     },
 

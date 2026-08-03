@@ -134,3 +134,82 @@ test("flush 在沒有待寫入資料時是安全的", () => {
   const store = createStore({ storage: new MemoryStorage() });
   assert.deepEqual(store.flush(), { ok: true });
 });
+
+test("換日期時，前一天待寫入的資料會先落地，不會被覆蓋抵銷", () => {
+  const storage = new MemoryStorage();
+  const store = createStore({ storage, delay: 30 });
+
+  store.saveDay("2026-08-03", dayWith("A"));
+  store.saveDay("2026-08-02", dayWith("B"));
+
+  const savedA = JSON.parse(storage.getItem("day:2026-08-03"));
+  assert.equal(savedA.entries[0].task, "A", "換日期時前一天應該立即同步寫入，不能被新日期的排程蓋掉");
+
+  const result = store.flush();
+  assert.equal(result.ok, true);
+  assert.equal(store.loadDay("2026-08-02").entries[0].task, "B", "新日期仍會在 debounce 之後正常寫入");
+});
+
+test("flush 在上一次自動寫入失敗後回報失敗", async () => {
+  const storage = new MemoryStorage();
+  const store = createStore({ storage, delay: 20 });
+  storage.failOnSet = true;
+  const errors = [];
+  store.on("error", e => errors.push(e));
+
+  store.saveDay("2026-08-03", dayWith("x"));
+  await wait(40);
+
+  const result = store.flush();
+  assert.equal(result.ok, false, "上一次 debounce 觸發的寫入已經失敗，flush 不該回報成功");
+  assert.equal(result.error.name, "QuotaExceededError");
+  assert.equal(errors.length, 1, "debounce 觸發時的寫入失敗應該已經發出一次 error");
+});
+
+test("corrupt 備份寫入失敗時發出 error 事件，仍回傳空白且不覆寫原始資料", () => {
+  const storage = new MemoryStorage();
+  storage.setItem("day:2026-08-03", "{這不是 JSON");
+  const store = createStore({ storage });
+  const errors = [];
+  store.on("error", e => errors.push(e));
+  storage.failOnSet = true;
+
+  const d = store.loadDay("2026-08-03");
+
+  assert.deepEqual(d.entries, [], "備份寫入失敗時仍要回傳空白 Day，不能拋錯");
+  assert.equal(errors.length, 1, "備份寫入失敗不能被靜默吞掉，要發出 error 事件");
+  assert.equal(storage.getItem("day:2026-08-03"), "{這不是 JSON", "原始壞掉的資料不受影響");
+});
+
+test("setMeta 失敗時回傳 {ok:false} 並發出 error 事件，成功時回傳 {ok:true}", () => {
+  const storage = new MemoryStorage();
+  const store = createStore({ storage });
+
+  const ok = store.setMeta("running", { date: "2026-08-03" });
+  assert.deepEqual(ok, { ok: true });
+
+  storage.failOnSet = true;
+  const errors = [];
+  store.on("error", e => errors.push(e));
+  const fail = store.setMeta("running", { date: "2026-08-04" });
+
+  assert.equal(fail.ok, false);
+  assert.equal(fail.error.name, "QuotaExceededError");
+  assert.equal(errors.length, 1);
+});
+
+test("saveDay 時會發出 saving 事件", () => {
+  const store = createStore({ storage: new MemoryStorage() });
+  let count = 0;
+  store.on("saving", () => count++);
+  store.saveDay("2026-08-03", dayWith("x"));
+  assert.equal(count, 1);
+});
+
+test("on 對未知事件名稱拋出明確錯誤", () => {
+  const store = createStore({ storage: new MemoryStorage() });
+  assert.throws(
+    () => store.on("typo", () => {}),
+    e => e instanceof Error && !(e instanceof TypeError) && /typo/.test(e.message)
+  );
+});

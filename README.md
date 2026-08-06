@@ -4,6 +4,7 @@
 
 零相依、零建置、離線可用。資料存在手機本機的 localStorage，沒有伺服器、沒有帳號、沒有同步。
 
+<img width="869" height="1884" alt="image" src="https://github.com/user-attachments/assets/e5a5743b-6ce6-49b7-aa06-ff5a969a050a" />
 <!-- 建議在這裡放一張 iPhone 實機截圖：![畫面](docs/screenshot.png) -->
 
 ---
